@@ -11,7 +11,7 @@ LIMIT = 24 * 1024 * 1024
 _MARKERS = re.compile(r"(?<!\d)\d+\.\d+|(?P<stop>[\n。！？.!?])")
 
 
-def _check_window(limit: int, overlap: int):
+def check_window(limit: int, overlap: int):
     if type(limit) is not int or limit < 1:
         raise ValueError("片段长度必须是正整数")
     if type(overlap) is not int or not 0 <= overlap < limit:
@@ -20,7 +20,7 @@ def _check_window(limit: int, overlap: int):
 
 def spans(text: str, limit: int = 400, *, overlap: int = 0):
     """Yield page offsets. Overlap is a maximum, subordinate to decimal integrity."""
-    _check_window(limit, overlap)
+    check_window(limit, overlap)
     markers = _MARKERS.finditer(text)
     marker = next(markers, None)
     decimals = deque()
@@ -68,30 +68,36 @@ class Passage:
     text: str
 
 
+def extract_passages(raw: bytes, version: str, chunk_size: int, overlap: int):
+    """Extract page offsets and citations without creating a search index."""
+    import pymupdf
+
+    passages = {}
+    empty_pages = []
+    with pymupdf.open(stream=raw, filetype="pdf") as pdf:
+        if not pdf.is_pdf or pdf.needs_pass or len(pdf) > 500:
+            raise ValueError("Expected an unlocked PDF of at most 500 pages")
+        for number, page in enumerate(pdf, 1):
+            text = page.get_text("text", sort=True)
+            if not text.strip():
+                empty_pages.append(number)
+            for start, end in spans(text, chunk_size, overlap=overlap):
+                part = text[start:end]
+                # Bind the reference to both the original bytes and the extracted text.
+                digest = sha256(part.encode()).hexdigest()[:16]
+                key = f"{version[:24]}-{number}-{start}-{end}-{digest}"
+                passages[key] = Passage(key, number, start, end, part)
+    return passages, empty_pages
+
+
 class Manual:
     def __init__(self, raw: bytes, name: str, *, chunk_size=400, overlap=0):
-        import pymupdf
-
-        _check_window(chunk_size, overlap)
+        check_window(chunk_size, overlap)
         if len(raw) > LIMIT:
             raise ValueError("PDF exceeds 24 MiB")
         self.name = name
         self.version = sha256(raw).hexdigest()
-        self.passages = {}
-        self.empty_pages = []
-        with pymupdf.open(stream=raw, filetype="pdf") as pdf:
-            if not pdf.is_pdf or pdf.needs_pass or len(pdf) > 500:
-                raise ValueError("Expected an unlocked PDF of at most 500 pages")
-            for number, page in enumerate(pdf, 1):
-                text = page.get_text("text", sort=True)
-                if not text.strip():
-                    self.empty_pages.append(number)
-                for start, end in spans(text, chunk_size, overlap=overlap):
-                    part = text[start:end]
-                    # Bind the reference to both the original bytes and the extracted text.
-                    digest = sha256(part.encode()).hexdigest()[:16]
-                    key = f"{self.version[:24]}-{number}-{start}-{end}-{digest}"
-                    self.passages[key] = Passage(key, number, start, end, part)
+        self.passages, self.empty_pages = extract_passages(raw, self.version, chunk_size, overlap)
         self.index = Index((k, p.text) for k, p in self.passages.items())
 
     def close(self):

@@ -25,16 +25,42 @@ python -m med_evidence open examples/manual.pdf $result.hits[0].evidence_id
 | PixelSpacing | 2 | 缺少间距时的输出 |
 | 图像尺寸不匹配 | 3 | 掩膜尺寸与源图像不一致 |
 
+## 多文档索引
+
+经常检索同一批资料时，先用 `sync` 建库。以下命令可以分别在不同进程中执行。
+
+```powershell
+python -m med_evidence sync examples
+python -m med_evidence list
+python -m med_evidence query "像素间距" -k 1
+$result = python -m med_evidence query "像素间距" -k 1 | ConvertFrom-Json
+python -m med_evidence show $result.hits[0].evidence_id
+```
+
+`sync` 读取目录顶层的普通 PDF 文件，跳过符号链接。每个索引绑定一个目录。默认写入 `local/library.sqlite3`，要使用其他资料目录，可在这四条命令中分别加上相同的 `--db local/another.sqlite3`。索引含目录路径、文件名和提取的原文，请保存在本机受控目录中，避免上传。
+
+| 场景 | 再次同步时的处理 |
+| --- | --- |
+| 文件未变化 | 读取文件计算 SHA-256，复用片段及全文索引，跳过 PDF 解析 |
+| 改名或添加相同副本 | 同一内容只索引一次，命中的 `sources` 列出所有文件名 |
+| 修改或删除文件 | 解析新增内容，清理失去全部来源的旧内容和引用。空目录同步会清空该库 |
+| 更改切分设置 | 使用新的 `--chunk-size` 和 `--overlap` 重建，后续同步请沿用同一组参数 |
+| PDF 解析失败 | 本次同步整体回滚，仍可查询上一次成功的快照 |
+
+`list` 展示文件、哈希、无文本页和切分参数。`query` 在全部片段上统一排序，`show` 按证据 ID 回读。两者只读取上次同步的快照，原文件发生变化后请主动执行 `sync`。如需核对磁盘上的当前文件，可用 `open` 和相同的切分参数验证引用。
+
+`sync` 的 `added`、`updated`、`unchanged`、`removed` 按文件名统计。`parsed` 和 `reused` 按去重后的内容统计，两者之和等于 `unique`。例如连续两次执行 `sync examples`，第二次应看到 `parsed=0`、`reused=1`。`sync_ms` 记录同步耗时，`query_ms` 记录打开索引、检索和读取命中片段的耗时，均不含命令行启动和打印时间。
+
 ## 检索与回读
 
 1. 逐页提取 PDF 文本。默认每段最多 400 个字符，相邻片段不重叠，优先选取后半段的句末或换行。物理页码从 1 开始。
 2. 查询和文档使用相同的 Unicode 规范化规则。保留英文数字词，将连续汉字拆为相邻双字词。例如“像素间距”产生“像素”“素间”“间距”。
-3. 在内存中创建 FTS5 全文索引，使用内置 BM25 排序。返回分数取负后越大越靠前，只用于比较同一次查询中的片段。
+3. 单文件命令在内存中建索引，多文档命令使用磁盘索引。两者均通过 SQLite FTS5 的 BM25 排序。返回分数取负后越大越靠前，只用于比较同一次查询中的片段。
 4. 证据 ID 绑定文件哈希前缀、页码、原文区间和片段摘要。文件内容更新后需重新检索。字符位置以提取出的页内文本为准，从 0 起算，左闭右开。
 
 ## 调整片段长度和重叠
 
-搜索和回读都会从文件重建索引。两次命令请使用相同的切分参数，否则旧证据 ID 可能无法定位。示例手册每页不足 400 个字符，可以缩小窗口观察同一页的多个片段。
+单文件命令 `search` 和 `open` 都会从文件重建索引。两次命令请使用相同的切分参数，否则旧证据 ID 可能无法定位。示例手册每页不足 400 个字符，可以缩小窗口观察同一页的多个片段。
 
 ```powershell
 $result = python -m med_evidence search examples/manual.pdf "像素间距" --chunk-size 60 --overlap 10 -k 1 | ConvertFrom-Json
@@ -51,6 +77,6 @@ python -m med_evidence open examples/manual.pdf $result.hits[0].evidence_id --ch
 python -m unittest discover -s tests -v
 ```
 
-仅处理本地可信、未加密的文本型 PDF，单文件上限 24 MiB 或 500 页。空文本页在 pages_without_text 中列出，暂不支持 OCR。当前版本每次运行都会重建内存索引。单字中文查询、同义改写和复杂版面可能影响命中结果。
+仅处理本地可信、未加密的文本型 PDF，单文件上限 24 MiB 或 500 页。空文本页在 pages_without_text 中列出，暂不支持 OCR。单字中文查询、同义改写和复杂版面可能影响命中结果。
 
 示例手册为自编软件测试材料。复现示例文件可安装可选依赖 `.[fixtures]`，然后运行 `python examples/make_manual.py`。
