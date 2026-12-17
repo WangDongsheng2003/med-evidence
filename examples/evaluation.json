@@ -1,0 +1,22 @@
+{
+  "documents": {
+    "manual.pdf": "460d857a6b9090f92fcb4e4eb027e679302521f066424291b8cf229aa951cfa9"
+  },
+  "cases": [
+    {"query": "测量面积的计算公式", "relevant": {"manual.pdf": [1]}},
+    {"query": "100 px 换算示例", "relevant": {"manual.pdf": [1]}},
+    {"query": "PixelSpacing", "relevant": {"manual.pdf": [2]}},
+    {"query": "像素间距缺失时保留什么", "relevant": {"manual.pdf": [2]}},
+    {"query": "图像尺寸不匹配", "relevant": {"manual.pdf": [3]}},
+    {"query": "mask 和 metadata 尺寸不同怎么办", "relevant": {"manual.pdf": [3]}},
+    {"query": "前景像素数如何参与计算，何时只保留计数", "relevant": {"manual.pdf": [1, 2]}},
+    {"query": "哪些异常情况会导致不能换算面积", "relevant": {"manual.pdf": [2, 3]}},
+    {"query": "行间距和列间距怎么核对与计算", "relevant": {"manual.pdf": [1, 2]}},
+    {"query": "有间距记录还要核对哪些图像属性", "relevant": {"manual.pdf": [3]}},
+    {"query": "没有像素间距还能输出平方毫米吗", "relevant": {"manual.pdf": [2]}},
+    {"query": "蒙版与原片长宽不符该怎么办", "relevant": {"manual.pdf": [3]}},
+    {"query": "费用报销流程", "relevant": {}},
+    {"query": "如何重置登录密码", "relevant": {}},
+    {"query": "图像上传支持哪些文件格式", "relevant": {}}
+  ]
+}
