@@ -6,19 +6,31 @@ import re
 from .index import Index
 
 LIMIT = 24 * 1024 * 1024
+# Scan the full page so even a decimal straddling a window edge is recognized.
+_MARKERS = re.compile(r"(?<!\d)\d+\.\d+|(?P<stop>[\n。！？.!?])")
 
 
 def spans(text: str, limit: int = 400):
-    """Use the last sentence/line break in the second half; never cross a page."""
+    """Prefer sentence breaks, keeping decimals intact when they fit the limit."""
     if limit < 1:
         raise ValueError("片段长度必须大于零")
+    markers = _MARKERS.finditer(text)
+    marker = next(markers, None)
     start = 0
     while start < len(text):
         end = min(start + limit, len(text))
         if end < len(text):
-            boundaries = list(re.finditer(r"[\n。！？.!?]", text[start + limit // 2:end]))
-            if boundaries:
-                end = start + limit // 2 + boundaries[-1].end()
+            preferred = None
+            while marker is not None and marker.end() <= end:
+                if marker.lastgroup == "stop" and marker.start() >= start + limit // 2:
+                    preferred = marker.end()
+                marker = next(markers, None)
+            if preferred is not None:
+                end = preferred
+            elif marker is not None and start < marker.start() < end:
+                # Only a decimal can cross the edge. Never move back to start:
+                # a number longer than the limit must still make progress.
+                end = marker.start()
         if text[start:end].strip():
             yield start, end
         start = end
