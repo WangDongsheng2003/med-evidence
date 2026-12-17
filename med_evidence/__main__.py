@@ -19,12 +19,15 @@ def main():
     read = commands.add_parser("open", help="按本次文档的引用 ID 查看原文")
     read.add_argument("pdf", type=Path)
     read.add_argument("evidence_id")
+    for command in (search, read):
+        command.add_argument("--chunk-size", type=int, default=400, help="片段长度上限，默认 400 字符")
+        command.add_argument("--overlap", type=int, default=0, help="页内最多重叠的字符数，默认 0")
     args = parser.parse_args()
     if args.action == "compare":
         compare()
         return
     try:
-        with closing(load(args.pdf)) as manual:
+        with closing(load(args.pdf, chunk_size=args.chunk_size, overlap=args.overlap)) as manual:
             if args.action == "search":
                 result = manual.search(args.query, args.k)
             else:

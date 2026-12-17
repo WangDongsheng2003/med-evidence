@@ -30,6 +30,30 @@ class ManualTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 b.open(invalid)
 
+    def test_overlapping_search_and_reopen_keep_page_offsets(self):
+        options = {"chunk_size": 60, "overlap": 10}
+        manual = load(FIXTURE, **options)
+        self.addCleanup(manual.close)
+        with pymupdf.open(FIXTURE) as pdf:
+            pages = [page.get_text("text", sort=True) for page in pdf]
+        last_end = {}
+        shared = False
+        for p in manual.passages.values():
+            self.assertEqual(p.text, pages[p.page - 1][p.start:p.end])
+            self.assertLessEqual(len(p.text), 60)
+            if p.page in last_end:
+                gap = last_end[p.page] - p.start
+                self.assertLessEqual(gap, 10)
+                shared |= gap > 0
+            last_end[p.page] = p.end
+        self.assertTrue(shared)
+        key = manual.search("像素间距", 1)["hits"][0]["evidence_id"]
+        reopened = load(FIXTURE, **options)
+        self.addCleanup(reopened.close)
+        quote = reopened.open(key)
+        self.assertEqual(quote["page"], 2)
+        self.assertIn("像素间距", quote["text"])
+
     def test_blank_and_long_pages(self):
         with pymupdf.open() as pdf:
             pdf.new_page()

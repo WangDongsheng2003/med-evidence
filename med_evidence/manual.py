@@ -1,4 +1,5 @@
 """Page-preserving text extraction for a single trusted local PDF."""
+from collections import deque
 from dataclasses import dataclass
 from hashlib import sha256
 import re
@@ -10,19 +11,30 @@ LIMIT = 24 * 1024 * 1024
 _MARKERS = re.compile(r"(?<!\d)\d+\.\d+|(?P<stop>[\n。！？.!?])")
 
 
-def spans(text: str, limit: int = 400):
-    """Prefer sentence breaks, keeping decimals intact when they fit the limit."""
-    if limit < 1:
-        raise ValueError("片段长度必须大于零")
+def _check_window(limit: int, overlap: int):
+    if type(limit) is not int or limit < 1:
+        raise ValueError("片段长度必须是正整数")
+    if type(overlap) is not int or not 0 <= overlap < limit:
+        raise ValueError("重叠字符数必须是非负整数，且小于片段长度")
+
+
+def spans(text: str, limit: int = 400, *, overlap: int = 0):
+    """Yield page offsets. Overlap is a maximum, subordinate to decimal integrity."""
+    _check_window(limit, overlap)
     markers = _MARKERS.finditer(text)
     marker = next(markers, None)
+    decimals = deque()
     start = 0
+    covered = 0
     while start < len(text):
         end = min(start + limit, len(text))
         if end < len(text):
             preferred = None
             while marker is not None and marker.end() <= end:
-                if marker.lastgroup == "stop" and marker.start() >= start + limit // 2:
+                if marker.lastgroup is None:
+                    if overlap:
+                        decimals.append(marker.span())
+                elif marker.start() >= start + limit // 2:
                     preferred = marker.end()
                 marker = next(markers, None)
             if preferred is not None:
@@ -31,9 +43,20 @@ def spans(text: str, limit: int = 400):
                 # Only a decimal can cross the edge. Never move back to start:
                 # a number longer than the limit must still make progress.
                 end = marker.start()
-        if text[start:end].strip():
+        if text[covered:end].strip():
             yield start, end
-        start = end
+        if end == len(text):
+            break
+        covered = end
+        start = max(start + 1, end - overlap)
+        # Reserve space for a decimal deferred to the next window.
+        if marker is not None and marker.start() <= end < marker.end():
+            start = max(start, min(end, marker.end() - limit))
+        # Never start on the fractional part of an already indexed number.
+        while decimals and decimals[0][1] <= start:
+            decimals.popleft()
+        if decimals and decimals[0][0] < start:
+            start = decimals[0][1]
 
 
 @dataclass(frozen=True)
@@ -46,9 +69,10 @@ class Passage:
 
 
 class Manual:
-    def __init__(self, raw: bytes, name: str):
+    def __init__(self, raw: bytes, name: str, *, chunk_size=400, overlap=0):
         import pymupdf
 
+        _check_window(chunk_size, overlap)
         if len(raw) > LIMIT:
             raise ValueError("PDF exceeds 24 MiB")
         self.name = name
@@ -62,7 +86,7 @@ class Manual:
                 text = page.get_text("text", sort=True)
                 if not text.strip():
                     self.empty_pages.append(number)
-                for start, end in spans(text):
+                for start, end in spans(text, chunk_size, overlap=overlap):
                     part = text[start:end]
                     # Bind the reference to both the original bytes and the extracted text.
                     digest = sha256(part.encode()).hexdigest()[:16]
@@ -90,6 +114,6 @@ class Manual:
                     page=p.page, start=p.start, end=p.end, text=p.text)
 
 
-def load(path):
+def load(path, *, chunk_size=400, overlap=0):
     with path.open("rb") as stream:
-        return Manual(stream.read(LIMIT + 1), path.name)
+        return Manual(stream.read(LIMIT + 1), path.name, chunk_size=chunk_size, overlap=overlap)
