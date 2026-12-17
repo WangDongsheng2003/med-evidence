@@ -6,6 +6,7 @@ from pathlib import Path
 
 from . import library
 from .benchmark import compare
+from .evaluation import evaluate
 from .manual import load
 
 
@@ -28,7 +29,11 @@ def main():
     show = commands.add_parser("show", help="从索引回读引用原文")
     show.add_argument("evidence_id")
     listing = commands.add_parser("list", help="列出已同步的文件和切分设置")
-    for command in (sync, query, show, listing):
+    evaluation = commands.add_parser("evaluate", help="在已有索引上评测前 K 个片段覆盖的相关页")
+    evaluation.add_argument("dataset", type=Path, help="JSON 格式的评测集")
+    evaluation.add_argument("-k", type=int, default=3)
+    evaluation.add_argument("--details", action="store_true", help="列出每题的标注页、实际排名及得分")
+    for command in (sync, query, show, listing, evaluation):
         command.add_argument("--db", type=Path, default=Path("local/library.sqlite3"),
                              help="本地索引路径，默认 local/library.sqlite3")
     for command in (search, read, sync):
@@ -39,7 +44,11 @@ def main():
         compare()
         return
     try:
-        if args.action == "sync":
+        if args.action == "evaluate":
+            result = evaluate(args.db, args.dataset, args.k)
+            if not args.details:
+                del result["cases"]
+        elif args.action == "sync":
             result = library.sync(args.db, args.directory, chunk_size=args.chunk_size,
                                   overlap=args.overlap)
         elif args.action == "query":

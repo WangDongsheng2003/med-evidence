@@ -51,6 +51,31 @@ python -m med_evidence show $result.hits[0].evidence_id
 
 `sync` 的 `added`、`updated`、`unchanged`、`removed` 按文件名统计。`parsed` 和 `reused` 按去重后的内容统计，两者之和等于 `unique`。例如连续两次执行 `sync examples`，第二次应看到 `parsed=0`、`reused=1`。`sync_ms` 记录同步耗时，`query_ms` 记录打开索引、检索和读取命中片段的耗时，均不含命令行启动和打印时间。
 
+## 离线检索评测
+
+用独立索引复现[示例评测集](examples/evaluation.json)的结果。先同步示例目录，再对同一个索引分别取前 1 个和前 3 个片段。
+
+```powershell
+python -m med_evidence sync examples --db local/eval.sqlite3
+python -m med_evidence evaluate examples/evaluation.json --db local/eval.sqlite3 -k 1
+python -m med_evidence evaluate examples/evaluation.json --db local/eval.sqlite3 -k 3 --details
+```
+
+评测与 `query` 共用全文检索和排名逻辑。每次评测只读同一个数据库快照。`-k` 的范围为 1 到 20。先取前 K 个片段，再按文档和物理页码核对相关页。同一页的多个片段占用各自的排名，计算覆盖率时该页只计一次。
+
+| 输出 | 单题算法 | 统计范围 |
+| --- | --- | --- |
+| Hit@K · `hit_at_k` | 至少命中一个相关页记 1，否则记 0 | 有答案题 |
+| Recall@K · `recall_at_k` | 命中的不同相关页数除以全部相关页数 | 有答案题 |
+| MRR@K · `mrr_at_k` | 首个相关片段的排名倒数，未命中记 0 | 有答案题 |
+| 空结果率 · `empty_rate` | 未返回片段记 1，否则记 0 | 无答案题 |
+
+各项按题取平均，缺少对应题型时返回 `null`。`--details` 展示每题标注的相关页 `relevant`、实际片段的页码顺序 `ranked` 和单题得分。例如相关页为第 2、3 页，前三个片段依次来自第 1、1、3 页，则命中得 1，召回率为 1/2，倒数排名为 1/3。
+
+评测集中的 `documents` 记录文件名与 SHA-256，可用 `list` 查看。索引中每份独立内容选一个名称，改名或更换文件后需复核标注。每个问题的 `relevant` 按文件名列出从 1 开始的物理页码，空对象 `{}` 表示资料中没有答案。文档版本不匹配或标注页没有片段时，评测会报错。
+
+示例只含一份三页合成手册、12 道有答案题和 3 道无答案题。默认设置下每页只有一个片段，K 为 3 时可以覆盖整本手册。命中相关页不能保证片段内含完整答案，空结果率也不代表生成模型的拒答能力。
+
 ## 检索与回读
 
 1. 逐页提取 PDF 文本。默认每段最多 400 个字符，相邻片段不重叠，优先选取后半段的句末或换行。物理页码从 1 开始。
