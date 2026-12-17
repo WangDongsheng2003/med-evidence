@@ -27,18 +27,18 @@ _SCHEMA = (
 
 
 @contextmanager
-def _snapshot(path: Path, *, write=False):
-    if write:
+def _snapshot(path: Path, *, mode="ro"):
+    if mode == "rwc":
         path.parent.mkdir(parents=True, exist_ok=True)
     elif not path.is_file():
         raise ValueError("索引不存在，请先执行 sync")
-    uri = path.resolve().as_uri() + ("?mode=rwc" if write else "?mode=ro")
+    uri = path.resolve().as_uri() + "?mode=" + mode
     with closing(sqlite3.connect(uri, uri=True)) as db, db:
         db.execute("PRAGMA foreign_keys = ON")
         # Keep search results and their citations on the same database snapshot.
-        db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        db.execute("BEGIN" if mode == "ro" else "BEGIN IMMEDIATE")
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master")}
-        if write and not tables:
+        if mode == "rwc" and not tables:
             for statement in _SCHEMA:
                 db.execute(statement)
         elif "med_evidence_v1" not in tables:
@@ -66,7 +66,7 @@ def sync(path: Path, directory: Path, *, chunk_size=400, overlap=0) -> dict:
         raise ValueError("请指定 PDF 目录")
     if path.suffix.lower() == ".pdf":
         raise ValueError("请将索引与 PDF 文件分开保存")
-    with _snapshot(path, write=True) as db:
+    with _snapshot(path, mode="rwc") as db:
         config = db.execute("SELECT root, chunk_size, overlap FROM med_evidence_v1").fetchone()
         if config and Path(config[0]) != root:
             raise ValueError("索引已绑定其他目录，请为当前目录指定新的 --db 路径")
@@ -141,11 +141,11 @@ def show(path: Path, evidence_id: str) -> dict:
         return _quote(db, evidence_id)
 
 
-def query(path: Path, text: str, k: int = 3) -> dict:
+def query(path: Path, text: str, k: int = 3, *, search=search_index) -> dict:
     started = perf_counter()
     hits = []
     with _snapshot(path) as db:
-        for match in search_index(db, text, k):
+        for match in search(db, text, k):
             quote = _quote(db, match.key)
             hits.append(dict(sources=quote["sources"], evidence_id=match.key,
                              page=quote["page"], snippet=quote["text"][:160], score=match.score))

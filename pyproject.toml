@@ -11,6 +11,12 @@ dependencies = []
 
 [project.optional-dependencies]
 pdf = ["PyMuPDF>=1.24.4"]
+vector = [
+    "numpy>=1.26,<3",
+    "onnxruntime==1.20.1; sys_platform == 'win32' and python_version == '3.11'",
+    "onnxruntime>=1.18,<2; sys_platform != 'win32' or python_version != '3.11'",
+    "tokenizers>=0.20,<0.23",
+]
 fixtures = ["reportlab>=4"]
 
 [tool.setuptools]

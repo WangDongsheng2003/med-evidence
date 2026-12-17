@@ -76,6 +76,26 @@ python -m med_evidence evaluate examples/evaluation.json --db local/eval.sqlite3
 
 示例只含一份三页合成手册、12 道有答案题和 3 道无答案题。默认设置下每页只有一个片段，K 为 3 时可以覆盖整本手册。命中相关页不能保证片段内含完整答案，空结果率也不代表生成模型的拒答能力。
 
+## 可选的本地向量检索
+
+默认的 `query` 和 `evaluate` 使用 BM25。指定 `--model-dir` 时，两条命令使用同一套向量检索逻辑。模型加载和推理在本地完成。仅使用可信模型，模型文件与数据库保存在 `local/` 下。
+
+准备一对匹配的 `local/encoder/model.onnx` 与 `local/encoder/tokenizer.json`。当前支持单文件 ONNX 编码器，输入为 int64 的 `input_ids`、`attention_mask`，可选 `token_type_ids`。第一项输出的形状应为 [批量大小, 序列长度, 向量维度]。编码器需支持首个 token 池化，且查询和文档可直接使用原文编码。输入超过 512 个 token 时会报错，请缩短查询或减小切分长度。
+
+```powershell
+python -m pip install ".[pdf,vector]"
+python -m med_evidence sync examples --db local/vectors.sqlite3 --chunk-size 60 --overlap 10
+python -m med_evidence embed --db local/vectors.sqlite3 --model-dir local/encoder
+python -m med_evidence query "蒙版与原片长宽不符该怎么办" --db local/vectors.sqlite3 --model-dir local/encoder -k 3
+python -m med_evidence evaluate examples/evaluation.json --db local/vectors.sqlite3 -k 3
+python -m med_evidence evaluate examples/evaluation.json --db local/vectors.sqlite3 -k 3 --model-dir local/encoder
+```
+
+- `embed` 将归一化的 float32 向量存入同一 SQLite 库。数据库保留每个片段的一份向量，指纹绑定模型、分词器和编码规则。更换模型时重新编码，失败会回滚。
+- 每次 `sync` 后运行一次 `embed`，未变片段会复用已有向量。缺少向量或指纹不一致时，向量检索会提示补建，BM25 仍可独立使用。
+- 当前逐个比较余弦相似度，适用于小型文档集。默认取分数最高的 K 个片段，可能为无答案问题返回无关内容。可在向量查询与评测时加入 `--min-score 0.5` 尝试过滤，支持范围为 [-1, 1]。阈值需另用验证集选择，分数不表示正确概率。
+- 两种检索共用证据 ID 和 `show` 命令。`query_ms` 包含查询编码和检索，不含模型加载时间。
+
 ## 检索与回读
 
 1. 逐页提取 PDF 文本。默认每段最多 400 个字符，相邻片段不重叠，优先选取后半段的句末或换行。物理页码从 1 开始。

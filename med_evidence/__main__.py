@@ -7,7 +7,9 @@ from pathlib import Path
 from . import library
 from .benchmark import compare
 from .evaluation import evaluate
+from .index import search_index
 from .manual import load
+from .vectors import LocalEncoder, VectorSearch, embed
 
 
 def main():
@@ -33,7 +35,13 @@ def main():
     evaluation.add_argument("dataset", type=Path, help="JSON 格式的评测集")
     evaluation.add_argument("-k", type=int, default=3)
     evaluation.add_argument("--details", action="store_true", help="列出每题的标注页、实际排名及得分")
-    for command in (sync, query, show, listing, evaluation):
+    build = commands.add_parser("embed", help="为已同步的片段生成本地向量")
+    for command in (build, query, evaluation):
+        command.add_argument("--model-dir", type=Path, required=command is build,
+                             help="本地 ONNX 模型目录，查询和评测省略本参数时使用 BM25")
+    for command in (query, evaluation):
+        command.add_argument("--min-score", type=float, help="向量余弦相似度下限，默认不过滤")
+    for command in (sync, query, show, listing, evaluation, build):
         command.add_argument("--db", type=Path, default=Path("local/library.sqlite3"),
                              help="本地索引路径，默认 local/library.sqlite3")
     for command in (search, read, sync):
@@ -44,15 +52,23 @@ def main():
         compare()
         return
     try:
-        if args.action == "evaluate":
-            result = evaluate(args.db, args.dataset, args.k)
+        retrieve = search_index
+        if args.action in ("query", "evaluate"):
+            if args.model_dir:
+                retrieve = VectorSearch(LocalEncoder(args.model_dir), args.min_score)
+            elif args.min_score is not None:
+                parser.error("--min-score 需要同时指定 --model-dir")
+        if args.action == "embed":
+            result = embed(args.db, LocalEncoder(args.model_dir))
+        elif args.action == "evaluate":
+            result = evaluate(args.db, args.dataset, args.k, search=retrieve)
             if not args.details:
                 del result["cases"]
         elif args.action == "sync":
             result = library.sync(args.db, args.directory, chunk_size=args.chunk_size,
                                   overlap=args.overlap)
         elif args.action == "query":
-            result = library.query(args.db, args.query, args.k)
+            result = library.query(args.db, args.query, args.k, search=retrieve)
         elif args.action == "show":
             result = library.show(args.db, args.evidence_id)
         elif args.action == "list":
@@ -63,6 +79,8 @@ def main():
                     result = manual.search(args.query, args.k)
                 else:
                     result = manual.open(args.evidence_id)
+        if isinstance(retrieve, VectorSearch):
+            result.update(method="cosine", model=retrieve.encoder.key, min_score=retrieve.min_score)
     except ImportError:
         parser.error('请安装 PDF 依赖：python -m pip install ".[pdf]"')
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:

@@ -25,11 +25,15 @@ class Match:
     score: float
 
 
-def search_index(db: sqlite3.Connection, query: str, k: int, *, bilingual=True) -> list[Match]:
+def validate_query(query: str, k: int):
     if type(k) is not int or not 1 <= k <= 20:
         raise ValueError("k 必须是 1 到 20 之间的整数")
     if not isinstance(query, str) or not query.strip() or len(query) > 400:
         raise ValueError("请输入 1 至 400 个字符的查询")
+
+
+def search_index(db: sqlite3.Connection, query: str, k: int, *, bilingual=True) -> list[Match]:
+    validate_query(query, k)
     tokens = dict.fromkeys(terms(query, bilingual=bilingual))
     if not tokens:
         return []
