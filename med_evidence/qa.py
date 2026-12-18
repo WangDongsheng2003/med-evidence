@@ -55,12 +55,15 @@ class LocalChat:
             raise ValueError("无法加载本地 GGUF 指令模型，请检查文件与运行环境") from exc
 
     def __call__(self, messages):
+        return self.complete(messages, _SCHEMA)
+
+    def complete(self, messages, schema):
         if self.model is None:
             self.model = self._load()
         try:
             response = self.model.create_chat_completion(
                 messages=messages, temperature=0, max_tokens=128,
-                response_format={"type": "json_object", "schema": _SCHEMA},
+                response_format={"type": "json_object", "schema": schema},
             )
             choice = response["choices"][0]
             if choice["finish_reason"] != "stop":
@@ -93,10 +96,14 @@ def _messages(question, evidence):
     data = dict(question=question, evidence=[
         dict(id=item["id"], text=item["text"]) for item in evidence
     ])
+    return _chat_messages(SYSTEM, data)
+
+
+def _chat_messages(system, data):
     payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     # Keep special chat delimiters from the source out of the chat template.
     payload = payload.replace("<", r"\u003c").replace(">", r"\u003e")
-    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": payload}]
+    return [{"role": "system", "content": system}, {"role": "user", "content": payload}]
 
 
 def _abstain(reason):
@@ -128,14 +135,19 @@ def _validate(raw, evidence, question, policy="strict"):
         return _abstain("invalid_response")
     if not ids:
         return _abstain("insufficient_evidence")
-    if any(type(i) is not int or not 1 <= i <= len(evidence) for i in ids):
+    return _extract(ids, evidence, question, policy)
+
+
+def _extract(ids, evidence, question, policy):
+    by_id = {item["id"]: item for item in evidence}
+    if any(type(i) is not int or i not in by_id for i in ids):
         return _abstain("invalid_citation")
     # Conservative lexical check. Synonyms without shared terms can be rejected.
     query_terms = _tokens(question, policy)
     shared = set()
     citations = []
     for i in dict.fromkeys(ids):
-        item = evidence[i - 1]
+        item = by_id[i]
         overlap = query_terms.intersection(_tokens(item["text"], policy))
         if overlap:
             citations.append(item)
