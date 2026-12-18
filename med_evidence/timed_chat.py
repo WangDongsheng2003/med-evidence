@@ -65,6 +65,9 @@ class TimedChat:
         process.close()
         self.process = None
 
+    def __call__(self, messages):
+        return self.complete(messages, qa._SCHEMA)
+
     def complete(self, messages, schema):
         deadline = monotonic() + self.seconds
         try:

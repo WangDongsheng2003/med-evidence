@@ -16,6 +16,10 @@ _SCHEMA = """CREATE TABLE IF NOT EXISTS dialogue_v1(
     record TEXT NOT NULL, PRIMARY KEY(session, turn))"""
 
 
+class SessionConflict(ValueError):
+    """A newer turn or a changed index invalidated this request."""
+
+
 def _version(path):
     """Invalidate earlier topics when sources, document digests or chunk settings change."""
     data = json.dumps(library.documents(path), sort_keys=True).encode()
@@ -55,7 +59,7 @@ def _append(store, session, version, previous, record):
         latest, = db.execute("SELECT COALESCE(MAX(turn), 0) FROM dialogue_v1 WHERE session=?",
                              (session,)).fetchone()
         if latest != previous:
-            raise ValueError("会话已有新消息，请先查看 history 后重试")
+            raise SessionConflict("会话已有新消息，请先查看 history 后重试")
         db.execute("INSERT INTO dialogue_v1 VALUES (?,?,?,?)",
                    (session, previous + 1, version, json.dumps(record, ensure_ascii=False)))
         db.execute("DELETE FROM dialogue_v1 WHERE session=? AND (turn<=? OR version<>?)",
@@ -75,7 +79,7 @@ def history(path: Path, session: str, limit=KEEP_TURNS, *, answers=False):
                              for i, ref in zip(row["citation_ids"], row["evidence_ids"])]
                 row["answer"] = qa._render(citations)["answer"] if citations else qa.REFUSAL
         if version != _version(path):
-            raise ValueError("读取期间索引发生变化，请重新查看历史")
+            raise SessionConflict("读取期间索引发生变化，请重新查看历史")
     return dict(session=session, turns=turns)
 
 
@@ -148,7 +152,7 @@ def chat(path: Path, session: str, question: str, complete, *, from_turn=None,
     if parent and result["status"] == "answered":
         _check_follow_up(result, topic, question)
     if _version(path) != version:
-        raise ValueError("对话期间索引发生变化，请重新提问")
+        raise SessionConflict("对话期间索引发生变化，请重新提问")
     record = dict(turn=previous + 1, question=question, from_turn=parent,
                   topic=None if planning.split(question) else topic or _topic(question),
                   status=result["status"],

@@ -9,13 +9,18 @@ from pathlib import Path
 from . import agent, qa
 from .index import search_index
 
+MAX_MASK_BYTES = 16 * 1024 * 1024
+
 
 def _read_mask(path):
     import pymupdf
 
-    limit = 16 * 1024 * 1024
-    with path.open("rb") as stream:
-        data = stream.read(limit + 1)
+    limit = MAX_MASK_BYTES
+    if isinstance(path, bytes):
+        data = path
+    else:
+        with path.open("rb") as stream:
+            data = stream.read(limit + 1)
     if len(data) > limit or not data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"):
         raise ValueError("请提供不超过 16 MiB 的 PNG 掩膜")
     if len(data) < 33 or data[24:26] != b"\x08\x00":
@@ -53,7 +58,7 @@ def _read_mask(path):
     return [height, width], count, hashlib.sha256(data).hexdigest()
 
 
-def measure(path: Path, shape, spacing=None):
+def measure(path: Path | bytes, shape, spacing=None):
     """Both pairs are in row, column order. Never infer spacing from PNG resolution."""
     if (not isinstance(shape, (tuple, list)) or len(shape) != 2
             or any(type(v) is not int or v <= 0 for v in shape)):

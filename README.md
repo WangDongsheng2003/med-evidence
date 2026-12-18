@@ -313,6 +313,41 @@ python -m med_evidence measure examples/mask.png --shape 32 32 --explain --db lo
 
 本功能仅演示合成二维掩膜的计数与单位换算，不执行分割，也不验证图像配准或元数据来源，不用于临床判断。
 
+## 本地 FastAPI 服务
+
+在仓库根目录用单独的示例索引启动服务。默认仅监听本机回环地址，按 Ctrl+C 停止。
+
+```powershell
+python -m pip install ".[api]"
+python -m med_evidence sync examples --db local/demo-api.sqlite3 --chunk-size 60 --overlap 10
+python -m med_evidence serve --db local/demo-api.sqlite3 --port 8000
+```
+
+用浏览器打开 `http://127.0.0.1:8000/docs`。交互文档的前端资源默认从外部加载。也可直接请求接口，模型推理和索引检索都在本机完成。在另一个 PowerShell 窗口运行下面的例子。
+
+```powershell
+$base = "http://127.0.0.1:8000"
+$body = @{ question = "像素间距缺失时保留什么？"; k = 1 } | ConvertTo-Json
+$result = Invoke-RestMethod -Method Post -Uri "$base/search" -ContentType "application/json; charset=utf-8" -Body ([Text.Encoding]::UTF8.GetBytes($body))
+Invoke-RestMethod -Uri "$base/evidence/$($result.hits[0].evidence_id)"
+```
+
+| 请求 | 输入和用途 |
+| --- | --- |
+| GET `/health` | 检查进程是否响应及索引、权重文件是否存在，不加载模型 |
+| POST `/search` | JSON 字段 `question` 和可选的 `k`，返回候选片段 |
+| GET `/evidence/{evidence_id}` | 回读原文、物理页码和字符偏移 |
+| POST `/ask` | 一次抽取式问答，返回引用或拒答原因 |
+| POST `/agent` | 支持 `plan`、`allow_pages`、`max_steps` 和可选的 `session`。使用同一会话名追问，可用 `from_turn` 指定轮次 |
+| GET `/sessions/{session}/history?answers=true` | 回读当前索引版本的历史答案 |
+| POST `/measure` | 表单上传 `mask` 文件，填写 `height`、`width`，可成对提供 `row_mm`、`col_mm`，设 `explain=true` 查询依据 |
+
+检索、回读和单独测量不需要指令模型。问答、Agent 和测量解释使用上文的 `.[qa]` 环境及本地权重。路径只由启动参数指定。可沿用检索命令的 `--model-dir`、`--hybrid` 和 `--rerank-dir`，请先为对应索引生成向量。服务默认单次推理限时 60 秒，Agent 整轮最多重试 1 次，可用 `--model-timeout` 和 `--retries` 调整。
+
+服务复用一个推理进程。模型忙时返回 429，响应头 `Retry-After` 标明建议等待秒数。其他常见状态有 404 引用不存在、409 会话冲突、413 掩膜过大、422 参数错误、503 模型或索引不可用、504 推理超时。证据不足时返回 200 和 `status=abstained`。测量解释失败时先检查响应中的 `measurement`。
+
+本地单用户实验未配置登录或多用户隔离。会话名用于查找记录，不能证明身份。请仅用合成资料，避免对外开放服务。安装 `.[api,test]` 可运行含 HTTP 接口测试的完整测试集。
+
 ## 检索与回读
 
 1. 逐页提取 PDF 文本。默认每段最多 400 个字符，相邻片段不重叠，优先选取后半段的句末或换行。物理页码从 1 开始。

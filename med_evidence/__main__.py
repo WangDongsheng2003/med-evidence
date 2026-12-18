@@ -20,6 +20,11 @@ def main():
     parser = argparse.ArgumentParser(description="MedEvidence 本地检索")
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("compare", help="对比英文基线与双语检索")
+    serve = commands.add_parser("serve", help="启动本机 FastAPI 服务，浏览器访问 /docs")
+    serve.add_argument("--port", type=int, default=8000, help="本地端口，默认 8000")
+    serve.add_argument("--llm", type=Path, default=Path("local/generator/model.gguf"))
+    serve.add_argument("--model-timeout", type=float, default=60, help="单次推理超时秒数，默认 60")
+    serve.add_argument("--retries", type=int, choices=(0, 1, 2), default=1, help="Agent 整轮重试次数")
     search = commands.add_parser("search", help="检索指定 PDF")
     search.add_argument("pdf", type=Path)
     search.add_argument("query")
@@ -80,16 +85,16 @@ def main():
         command.add_argument("--context-chars", type=int, default=1600, help="证据原文总字符数上限")
     ask.add_argument("--preview", action="store_true", help="仅查看送给生成模型的消息，不生成回答")
     build = commands.add_parser("embed", help="为已同步的片段生成本地向量")
-    for command in (build, query, evaluation, ask, check, runner, measure):
+    for command in (build, query, evaluation, ask, check, runner, measure, serve):
         command.add_argument("--model-dir", type=Path, required=command is build,
                              help="本地 ONNX 模型目录，检索时省略本参数使用 BM25")
-    for command in (query, evaluation, ask, check, runner, measure):
+    for command in (query, evaluation, ask, check, runner, measure, serve):
         command.add_argument("--min-score", type=float, help="向量余弦相似度下限，默认不过滤")
         command.add_argument("--hybrid", action="store_true", help="用 RRF 融合 BM25 和向量排名")
         command.add_argument("--rerank-dir", type=Path, help="对融合候选执行本地交叉编码重排序")
         command.add_argument("--candidates", type=int, help="混合检索每路候选数，默认取 10 和 k 的较大值")
         command.add_argument("--one-per-page", action="store_true", help="融合后每份文档的每页最多保留一条")
-    for command in (sync, query, show, listing, evaluation, build, ask, check, runner, history, measure):
+    for command in (sync, query, show, listing, evaluation, build, ask, check, runner, history, measure, serve):
         command.add_argument("--db", type=Path, default=Path("local/library.sqlite3"),
                              help="本地索引路径，默认 local/library.sqlite3")
     for command in (search, read, sync):
@@ -121,7 +126,7 @@ def main():
             if not args.explain:
                 print(json.dumps(dict(measurement=facts), ensure_ascii=False, indent=2))
                 return
-        if args.action in ("query", "evaluate", "ask", "evaluate-qa", "agent", "measure"):
+        if args.action in ("query", "evaluate", "ask", "evaluate-qa", "agent", "measure", "serve"):
             if args.rerank_dir and not args.hybrid:
                 parser.error("--rerank-dir 需要同时指定 --hybrid 和 --model-dir")
             if not args.hybrid and (args.candidates is not None or args.one_per_page):
@@ -135,6 +140,18 @@ def main():
                     reranker = LocalReranker(args.rerank_dir) if args.rerank_dir else None
                     retrieve = HybridSearch(vector, args.candidates, one_per_page=args.one_per_page,
                                             reranker=reranker)
+        if args.action == "serve":
+            if not 1 <= args.port <= 65535:
+                parser.error("端口必须为 1 到 65535 的整数")
+            try:
+                import uvicorn
+                from .api import create_app
+            except ImportError:
+                parser.error('请安装服务依赖：python -m pip install ".[api]"')
+            app = create_app(args.db, args.llm, search=retrieve, timeout=args.model_timeout,
+                             retries=args.retries)
+            uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False)
+            return
         if args.action == "agent":
             options = dict(k=args.k, search=retrieve, context_chars=args.context_chars,
                            policy=args.policy, max_steps=args.max_steps,

@@ -126,11 +126,15 @@ def documents(path: Path) -> dict:
         return dict(chunk_size=size, overlap=overlap, files=files)
 
 
+class EvidenceNotFound(ValueError):
+    """No matching passage in this snapshot."""
+
+
 def _quote(db, evidence_id):
     row = db.execute("SELECT hash, page, start, end, text FROM chunks WHERE ref = ?",
                      (evidence_id,)).fetchone()
     if row is None:
-        raise ValueError("引用不存在或文档版本已变化，请重新检索")
+        raise EvidenceNotFound("引用不存在或文档版本已变化，请重新检索")
     digest, page, start, end, text = row
     names = db.execute("SELECT name FROM sources WHERE hash = ? ORDER BY name", (digest,))
     return dict(sources=[r[0] for r in names], sha256=digest, evidence_id=evidence_id,
