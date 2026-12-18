@@ -110,9 +110,25 @@ python -m med_evidence evaluate examples/evaluation.json @options --one-per-page
 
 1. 在同一索引快照中分别执行 BM25 和向量查询。每路最多取 `--candidates` 条，默认取 10 和 K 中较大的值，可指定 K 至 20 之间的整数。`--min-score` 只过滤向量候选，BM25 仍可单独召回片段。缺少向量时请先补建。
 2. 按证据 ID 合并两路结果，计算倒数排名融合分数（RRF）。每个片段在每路首次出现的名次为 r，从 1 起算，贡献 `1 / (60 + r)`，未出现贡献 0。两路贡献相加得到 `score`。同分时优先 BM25 名次靠前的片段，再按证据 ID 排序。查询结果中的 `bm25_rank` 和 `vector_rank` 为原始名次，`null` 表示未进入该路候选。
-3. 按融合分数从高到低返回前 K 条。默认允许同页多个片段。加上 `--one-per-page` 时，先在完整候选中为每份文档的每页保留最高分片段，再取前 K 条。结果可能少于 K 条，也可能舍弃同页的互补信息。
+3. 默认按融合分数从高到低返回前 K 条。加上 `--one-per-page` 时，先在完整候选中为每份文档的每页保留最终排名最高的片段，再取前 K 条。结果可能少于 K 条，也可能舍弃同页的互补信息。
 
 RRF 分数仅用于排序。即使两路都命中，也应通过 `show` 核对引用是否回答了问题。
+
+## 可选的交叉编码重排序
+
+沿用混合检索的索引和依赖。在 `local/reranker/` 下另行放置可信的单文件 `model.onnx` 和配套的 `tokenizer.json`。重排序模型需接收问题与片段组成的文本对，使用与向量模型相同的输入字段类型，第一项输出应为形状 [1] 或 [1, 1] 的单个相关性分数，分数越大越相关。两段文本与特殊标记合计超过 512 个 token 时会报错，请缩短问题或减小片段长度。
+
+```powershell
+$options = @("--db", "local/vectors.sqlite3", "--model-dir", "local/encoder", "--hybrid", "--min-score", "0.5", "--candidates", "10", "-k", "3")
+$question = "哪些异常情况会导致不能换算面积"
+python -m med_evidence query $question @options
+python -m med_evidence query $question @options --rerank-dir local/reranker
+python -m med_evidence evaluate examples/evaluation.json @options --rerank-dir local/reranker --details
+```
+
+启用 `--rerank-dir` 后，每个融合候选的完整片段都会和问题一起送入模型，逐条重新打分。同分时保留原 RRF 顺序，随后才执行可选的同页去重和前 K 条截取。每路最多取 N 条时，最多需要对 2N 个问题与片段对执行推理。未被任何一路召回的片段不会参与重排序。
+
+结果中的 `score` 是重排序模型的原始分数，可以为负值。`rrf_rank` 和 `rrf_score` 记录融合阶段的名次与分数。`--min-score` 仍只过滤向量候选。重排序不会自动拒绝无答案问题。移除 `--rerank-dir` 即可复用原有 RRF 排序，切换重排序模型无需重新生成文档向量。
 
 ## 检索与回读
 

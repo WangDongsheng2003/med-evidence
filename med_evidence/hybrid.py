@@ -12,6 +12,12 @@ class FusedMatch(Match):
     vector_rank: int | None
 
 
+@dataclass(frozen=True, slots=True)
+class RerankedMatch(FusedMatch):
+    rrf_rank: int
+    rrf_score: float
+
+
 def _positions(matches):
     ranks = {}
     for rank, match in enumerate(matches, 1):
@@ -32,13 +38,25 @@ def fuse(bm25, vectors) -> list[FusedMatch]:
     return sorted(results, key=lambda m: (-m.score, m.bm25_rank or float("inf"), m.key))
 
 
+def rerank(db, query, ranked, scorer):
+    """Score the complete deduplicated pool. Keep RRF order for exact ties."""
+    results = []
+    for rank, match in enumerate(ranked, 1):
+        text, = db.execute("SELECT text FROM chunks WHERE ref = ?", (match.key,)).fetchone()
+        score = scorer.score(query, text)
+        results.append(RerankedMatch(match.key, score, match.bm25_rank, match.vector_rank,
+                                     rank, match.score))
+    return sorted(results, key=lambda match: match.score, reverse=True)
+
+
 class HybridSearch:
-    def __init__(self, vector_search, candidates=None, *, one_per_page=False):
+    def __init__(self, vector_search, candidates=None, *, one_per_page=False, reranker=None):
         if candidates is not None and (type(candidates) is not int or not 1 <= candidates <= 20):
             raise ValueError("每路候选数必须是 1 到 20 之间的整数")
         self.vector_search = vector_search
         self.candidates = candidates
         self.one_per_page = one_per_page
+        self.reranker = reranker
 
     def depth(self, k):
         if self.candidates is None:
@@ -53,6 +71,8 @@ class HybridSearch:
         lexical = search_index(db, query, depth)
         vectors = self.vector_search(db, query, depth)
         ranked = fuse(lexical, vectors)
+        if self.reranker is not None:
+            ranked = rerank(db, query, ranked, self.reranker)
         if not self.one_per_page:
             return ranked[:k]
 
