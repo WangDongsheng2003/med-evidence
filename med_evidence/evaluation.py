@@ -50,7 +50,7 @@ def _labels(db, documents, labels, number):
     return relevant
 
 
-def evaluate(path: Path, dataset: Path, k: int = 3) -> dict:
+def evaluate(path: Path, dataset: Path, k: int = 3, *, search=search_index) -> dict:
     data = json.loads(dataset.read_text(encoding="utf-8-sig"))
     if not isinstance(data, dict) or not isinstance(data.get("cases"), list) or not data["cases"]:
         raise ValueError("cases 必须是非空问题列表")
@@ -69,7 +69,7 @@ def evaluate(path: Path, dataset: Path, k: int = 3) -> dict:
             seen.add(query)
             relevant = _labels(db, documents, case.get("relevant"), number)
             ranked = []
-            for match in search_index(db, query, k):
+            for match in search(db, query, k):
                 digest, page = db.execute("SELECT hash, page FROM chunks WHERE ref = ?",
                                           (match.key,)).fetchone()
                 ranked.append(f"{names[digest]}#{page}")

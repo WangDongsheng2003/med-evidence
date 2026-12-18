@@ -8,6 +8,8 @@ __pycache__/
 build/
 dist/
 local/
+*.onnx
+*.onnx.data
 *.db
 *.db-*
 *.sqlite
