@@ -11,6 +11,12 @@ SYSTEM = (
     '只返回 JSON。如有答案返回 {"sources":[1]} 或 {"sources":[1,2]}，无答案或仅有关键词相似时返回 {"sources":[]}。'
 )
 REFUSAL = "现有资料不足以回答这个问题。"
+POLICIES = ("strict", "relaxed", "aliases")
+# Canonicalize existing tokens only. A synonym must not count as a second match.
+_ALIASES = {
+    "蒙版": "掩膜", "掩码": "掩膜", "mask": "掩膜",
+    "原片": "图像", "影像": "图像", "长宽": "尺寸", "宽高": "尺寸",
+}
 _SCHEMA = {
     "type": "object",
     "properties": {
@@ -64,20 +70,22 @@ class LocalChat:
             raise RuntimeError("生成失败或输出未完成，请检查模型并尝试减小 --context-chars") from exc
 
 
-def _context(path, question, search, k, budget):
-    """Use intact passages only. Release the read transaction before generation."""
+def _context(db, question, search, k, budget):
+    """Collect intact passages from the caller's read snapshot."""
+    validate_query(question, k)
+    if type(budget) is not int or not 1 <= budget <= 4096:
+        raise ValueError("证据字符预算必须为 1 到 4096 的整数")
     evidence = []
     seen = set()
-    with _snapshot(path) as db:
-        for match in search(db, question, k):
-            if match.key in seen:
-                continue
-            seen.add(match.key)
-            quote = _quote(db, match.key)
-            if len(quote["text"]) > budget:
-                continue
-            budget -= len(quote["text"])
-            evidence.append(dict(id=len(evidence) + 1, **quote))
+    for match in search(db, question, k):
+        if match.key in seen:
+            continue
+        seen.add(match.key)
+        quote = _quote(db, match.key)
+        if len(quote["text"]) > budget:
+            continue
+        budget -= len(quote["text"])
+        evidence.append(dict(id=len(evidence) + 1, **quote))
     return evidence, len(seen)
 
 
@@ -102,7 +110,13 @@ def _unique_object(pairs):
     return data
 
 
-def _validate(raw, evidence, question):
+def _tokens(text, policy):
+    if policy == "aliases":
+        return {_ALIASES.get(t, t) for t in terms(text)}
+    return set(terms(text))
+
+
+def _validate(raw, evidence, question, policy="strict"):
     try:
         data = json.loads(raw, object_pairs_hook=_unique_object)
     except (TypeError, ValueError, RecursionError):
@@ -117,35 +131,42 @@ def _validate(raw, evidence, question):
     if any(type(i) is not int or not 1 <= i <= len(evidence) for i in ids):
         return _abstain("invalid_citation")
     # Conservative lexical check. Synonyms without shared terms can be rejected.
-    query_terms = set(terms(question))
+    query_terms = _tokens(question, policy)
     shared = set()
     citations = []
     for i in dict.fromkeys(ids):
         item = evidence[i - 1]
-        overlap = query_terms.intersection(terms(item["text"]))
+        overlap = query_terms.intersection(_tokens(item["text"], policy))
         if overlap:
             citations.append(item)
             shared.update(overlap)
-    if not shared or len(shared) < min(2, len(query_terms)):
+    required = 1 if policy == "relaxed" else min(2, len(query_terms))
+    if not shared or len(shared) < required:
         return _abstain("weak_overlap")
     # Never let generated prose change negation, quantities or units in the source.
     answer = "\n".join(f"[{c['id']}] {' '.join(c['text'].split())}" for c in citations)
     return dict(status="answered", answer=answer, citations=citations)
 
 
-def ask(path: Path, question: str, generate, *, k=3, search=search_index, context_chars=1600):
-    validate_query(question, k)
-    if type(context_chars) is not int or not 1 <= context_chars <= 4096:
-        raise ValueError("证据字符预算必须为 1 到 4096 的整数")
-    evidence, retrieved = _context(path, question, search, k, context_chars)
+def _decide(question, evidence, retrieved, generate, policies):
+    """Use a single generation for all requested policies, without any gold labels."""
     info = dict(retrieved=retrieved, included=len(evidence),
                 evidence_chars=sum(len(c["text"]) for c in evidence))
     if not evidence:
         result = _abstain("context_too_small" if retrieved else "no_hits")
-    else:
-        messages = _messages(question, evidence)
-        if generate is None:
-            result = dict(status="preview", messages=messages, evidence=evidence)
-        else:
-            result = _validate(generate(messages), evidence, question)
-    return dict(**info, **result)
+        return {p: dict(**info, **result) for p in policies}
+    messages = _messages(question, evidence)
+    if generate is None:
+        return {p: dict(**info, status="preview", messages=messages, evidence=evidence)
+                for p in policies}
+    raw = generate(messages)
+    return {p: dict(**info, **_validate(raw, evidence, question, p)) for p in policies}
+
+
+def ask(path: Path, question: str, generate, *, k=3, search=search_index, context_chars=1600,
+        policy="strict"):
+    if policy not in POLICIES:
+        raise ValueError("未知的拒答策略")
+    with _snapshot(path) as db:
+        evidence, retrieved = _context(db, question, search, k, context_chars)
+    return _decide(question, evidence, retrieved, generate, [policy])[policy]

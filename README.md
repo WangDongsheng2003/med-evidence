@@ -162,6 +162,44 @@ python -m med_evidence ask "哪些异常情况会导致不能换算面积" --db 
 - `answered` 表示返回了带引用的原文摘录。`abstained` 表示拒答，`reason` 区分零命中、预算不足、模型未选中资料、格式错误、无效引用和词语匹配不足。模型加载失败或输出被截断会报错。
 - 引用可回读只能证明片段的来源。切分时可能丢失上下文，模型也可能选择多余或不完整的片段。请对照原文核查适用条件。示例仅演示软件行为。
 
+## 评估问答与拒答
+
+使用前一节的本地指令模型和已同步的索引。以下命令采用默认 BM25。向量库建好后可以切换到混合检索和重排序。
+
+```powershell
+python -m med_evidence evaluate-qa examples/evaluation.json --db local/qa.sqlite3
+python -m med_evidence evaluate-qa examples/qa_challenge.json --db local/qa.sqlite3 --details
+```
+
+在已完成向量编码的索引上比较三种策略，再用指定策略检查一条回答。
+
+```powershell
+$options = @("--db", "local/vectors.sqlite3", "--model-dir", "local/encoder", "--hybrid", "--min-score", "0.5", "--rerank-dir", "local/reranker")
+python -m med_evidence evaluate-qa examples/evaluation.json @options --details
+python -m med_evidence ask "蒙版与原片长宽不符该怎么办" @options --policy aliases
+```
+
+每题只检索一次。所有题的证据在同一索引快照内读取，释放读事务后，针对有上下文的每道题生成一次编号。三种策略共用这些编号。标注页和短语仅用于计分。
+
+| `ask --policy` | 引用匹配规则 |
+| --- | --- |
+| `strict`（默认） | 保留原有的双词匹配规则，只有一个查询词时匹配该词 |
+| `relaxed` | 至少匹配一个词，可能误答只含相同关键词的问题 |
+| `aliases` | 将少量影像术语归一后应用原有规则，如“蒙版”和“掩膜”。仅影响引用筛选，不改检索排名 |
+
+题集沿用检索评测的文档指纹、问题和标注页。有答案题可添加 `phrases` 字符串数组，每条关键短语必须完整出现在某一个引用片段中。匹配区分大小写，连续空白折叠为一个空格。无答案题填写空的 `relevant` 对象，省略短语。
+
+| 指标 | 计算方法 |
+| --- | --- |
+| `full_coverage_rate` | 有答案题中，引用覆盖全部标注页的比例，允许多引 |
+| `exact_pages_rate` | 有答案题中，去重后的文档与页码集合和标注完全一致的比例 |
+| `all_phrases_rate` | 有短语标注的题中，所有要求的短语都出现在引用里的比例 |
+| `refusal_rate` | 无答案题中，零命中、模型未选择证据或词语匹配不足而拒答的比例 |
+
+以上指标没有对应样本时返回 `null`。有答案题的误拒计入分母。无答案却返回摘录计为 `false_answers`。无效模型输出、越界引用和预算不足单列为 `errors`，不计为正确拒答。模型运行异常会中止评测。`--details` 返回每题的证据 ID、缺失短语和拒答原因。
+
+两套题都基于同一份三页合成手册。补充题包含“编辑像素间距”等与手册用词接近、但手册没有回答的问题。页码或短语命中均不能证明回答在语义上正确。
+
 ## 检索与回读
 
 1. 逐页提取 PDF 文本。默认每段最多 400 个字符，相邻片段不重叠，优先选取后半段的句末或换行。物理页码从 1 开始。

@@ -1,0 +1,15 @@
+{
+  "documents": {
+    "manual.pdf": "460d857a6b9090f92fcb4e4eb027e679302521f066424291b8cf229aa951cfa9"
+  },
+  "cases": [
+    {"query": "掩码和影像的宽高有差异，下一步呢", "relevant": {"manual.pdf": [3]}, "phrases": ["暂停面积换算"]},
+    {"query": "缺少像素间距时能给出面积值吗", "relevant": {"manual.pdf": [2]}, "phrases": ["不输出平方毫米面积"]},
+    {"query": "前景像素数乘以哪两个量", "relevant": {"manual.pdf": [1]}, "phrases": ["乘以行间距和列间距"]},
+    {"query": "图像尺寸不一致或像素间距缺失时分别怎么办", "relevant": {"manual.pdf": [2, 3]}, "phrases": ["保留前景像素数", "暂停面积换算"]},
+    {"query": "掩膜文件应该存在哪个目录", "relevant": {}},
+    {"query": "影像上传的大小上限是多少", "relevant": {}},
+    {"query": "如何在软件中编辑像素间距", "relevant": {}},
+    {"query": "图像尺寸允许的最大宽度是多少", "relevant": {}}
+  ]
+}
