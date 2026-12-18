@@ -9,8 +9,9 @@ from .benchmark import compare
 from .evaluation import evaluate
 from .hybrid import HybridSearch, RRF_CONSTANT
 from .index import search_index
+from .inference import LocalEncoder, LocalReranker
 from .manual import load
-from .vectors import LocalEncoder, VectorSearch, embed
+from .vectors import VectorSearch, embed
 
 
 def main():
@@ -43,6 +44,7 @@ def main():
     for command in (query, evaluation):
         command.add_argument("--min-score", type=float, help="向量余弦相似度下限，默认不过滤")
         command.add_argument("--hybrid", action="store_true", help="用 RRF 融合 BM25 和向量排名")
+        command.add_argument("--rerank-dir", type=Path, help="对融合候选执行本地交叉编码重排序")
         command.add_argument("--candidates", type=int, help="混合检索每路候选数，默认取 10 和 k 的较大值")
         command.add_argument("--one-per-page", action="store_true", help="融合后每份文档的每页最多保留一条")
     for command in (sync, query, show, listing, evaluation, build):
@@ -58,6 +60,8 @@ def main():
     try:
         retrieve = search_index
         if args.action in ("query", "evaluate"):
+            if args.rerank_dir and not args.hybrid:
+                parser.error("--rerank-dir 需要同时指定 --hybrid 和 --model-dir")
             if not args.hybrid and (args.candidates is not None or args.one_per_page):
                 parser.error("--candidates 和 --one-per-page 仅用于 --hybrid")
             if not args.model_dir and (args.hybrid or args.min_score is not None):
@@ -66,7 +70,9 @@ def main():
                 vector = VectorSearch(LocalEncoder(args.model_dir), args.min_score)
                 retrieve = vector
                 if args.hybrid:
-                    retrieve = HybridSearch(vector, args.candidates, one_per_page=args.one_per_page)
+                    reranker = LocalReranker(args.rerank_dir) if args.rerank_dir else None
+                    retrieve = HybridSearch(vector, args.candidates, one_per_page=args.one_per_page,
+                                            reranker=reranker)
         if args.action == "embed":
             result = embed(args.db, LocalEncoder(args.model_dir))
         elif args.action == "evaluate":
@@ -92,6 +98,8 @@ def main():
             result.update(method="rrf", model=retrieve.vector_search.encoder.key,
                           min_score=retrieve.vector_search.min_score, one_per_page=retrieve.one_per_page,
                           candidates=retrieve.depth(args.k), rrf_constant=RRF_CONSTANT)
+            if retrieve.reranker is not None:
+                result.update(method="rrf+rerank", reranker=retrieve.reranker.key)
         elif isinstance(retrieve, VectorSearch):
             result.update(method="cosine", model=retrieve.encoder.key, min_score=retrieve.min_score)
     except ImportError:
