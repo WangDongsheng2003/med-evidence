@@ -78,7 +78,7 @@ python -m med_evidence evaluate examples/evaluation.json --db local/eval.sqlite3
 
 ## 可选的本地向量检索
 
-默认的 `query` 和 `evaluate` 使用 BM25。指定 `--model-dir` 时，两条命令使用同一套向量检索逻辑。模型加载和推理在本地完成。仅使用可信模型，模型文件与数据库保存在 `local/` 下。
+默认的 `query` 和 `evaluate` 使用 BM25。指定 `--model-dir` 时使用向量检索，追加 `--hybrid` 可融合两路结果。模型加载和推理在本地完成。仅使用可信模型，模型文件与数据库保存在 `local/` 下。
 
 准备一对匹配的 `local/encoder/model.onnx` 与 `local/encoder/tokenizer.json`。当前支持单文件 ONNX 编码器，输入为 int64 的 `input_ids`、`attention_mask`，可选 `token_type_ids`。第一项输出的形状应为 [批量大小, 序列长度, 向量维度]。编码器需支持首个 token 池化，且查询和文档可直接使用原文编码。输入超过 512 个 token 时会报错，请缩短查询或减小切分长度。
 
@@ -95,6 +95,24 @@ python -m med_evidence evaluate examples/evaluation.json --db local/vectors.sqli
 - 每次 `sync` 后运行一次 `embed`，未变片段会复用已有向量。缺少向量或指纹不一致时，向量检索会提示补建，BM25 仍可独立使用。
 - 当前逐个比较余弦相似度，适用于小型文档集。默认取分数最高的 K 个片段，可能为无答案问题返回无关内容。可在向量查询与评测时加入 `--min-score 0.5` 尝试过滤，支持范围为 [-1, 1]。阈值需另用验证集选择，分数不表示正确概率。
 - 两种检索共用证据 ID 和 `show` 命令。`query_ms` 包含查询编码和检索，不含模型加载时间。
+
+## 混合检索与排名融合
+
+先按上一节运行 `sync` 和 `embed`。查询与评测均可使用相同的混合检索参数。
+
+```powershell
+$options = @("--db", "local/vectors.sqlite3", "--model-dir", "local/encoder", "--hybrid", "--min-score", "0.5", "--candidates", "10", "-k", "3")
+python -m med_evidence query "哪些异常情况会导致不能换算面积" @options
+python -m med_evidence query "哪些异常情况会导致不能换算面积" @options --one-per-page
+python -m med_evidence evaluate examples/evaluation.json @options --details
+python -m med_evidence evaluate examples/evaluation.json @options --one-per-page --details
+```
+
+1. 在同一索引快照中分别执行 BM25 和向量查询。每路最多取 `--candidates` 条，默认取 10 和 K 中较大的值，可指定 K 至 20 之间的整数。`--min-score` 只过滤向量候选，BM25 仍可单独召回片段。缺少向量时请先补建。
+2. 按证据 ID 合并两路结果，计算倒数排名融合分数（RRF）。每个片段在每路首次出现的名次为 r，从 1 起算，贡献 `1 / (60 + r)`，未出现贡献 0。两路贡献相加得到 `score`。同分时优先 BM25 名次靠前的片段，再按证据 ID 排序。查询结果中的 `bm25_rank` 和 `vector_rank` 为原始名次，`null` 表示未进入该路候选。
+3. 按融合分数从高到低返回前 K 条。默认允许同页多个片段。加上 `--one-per-page` 时，先在完整候选中为每份文档的每页保留最高分片段，再取前 K 条。结果可能少于 K 条，也可能舍弃同页的互补信息。
+
+RRF 分数仅用于排序。即使两路都命中，也应通过 `show` 核对引用是否回答了问题。
 
 ## 检索与回读
 

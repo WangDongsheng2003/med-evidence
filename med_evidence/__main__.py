@@ -7,6 +7,7 @@ from pathlib import Path
 from . import library
 from .benchmark import compare
 from .evaluation import evaluate
+from .hybrid import HybridSearch, RRF_CONSTANT
 from .index import search_index
 from .manual import load
 from .vectors import LocalEncoder, VectorSearch, embed
@@ -41,6 +42,9 @@ def main():
                              help="本地 ONNX 模型目录，查询和评测省略本参数时使用 BM25")
     for command in (query, evaluation):
         command.add_argument("--min-score", type=float, help="向量余弦相似度下限，默认不过滤")
+        command.add_argument("--hybrid", action="store_true", help="用 RRF 融合 BM25 和向量排名")
+        command.add_argument("--candidates", type=int, help="混合检索每路候选数，默认取 10 和 k 的较大值")
+        command.add_argument("--one-per-page", action="store_true", help="融合后每份文档的每页最多保留一条")
     for command in (sync, query, show, listing, evaluation, build):
         command.add_argument("--db", type=Path, default=Path("local/library.sqlite3"),
                              help="本地索引路径，默认 local/library.sqlite3")
@@ -54,10 +58,15 @@ def main():
     try:
         retrieve = search_index
         if args.action in ("query", "evaluate"):
+            if not args.hybrid and (args.candidates is not None or args.one_per_page):
+                parser.error("--candidates 和 --one-per-page 仅用于 --hybrid")
+            if not args.model_dir and (args.hybrid or args.min_score is not None):
+                parser.error("使用 --hybrid 或 --min-score 需要同时指定 --model-dir")
             if args.model_dir:
-                retrieve = VectorSearch(LocalEncoder(args.model_dir), args.min_score)
-            elif args.min_score is not None:
-                parser.error("--min-score 需要同时指定 --model-dir")
+                vector = VectorSearch(LocalEncoder(args.model_dir), args.min_score)
+                retrieve = vector
+                if args.hybrid:
+                    retrieve = HybridSearch(vector, args.candidates, one_per_page=args.one_per_page)
         if args.action == "embed":
             result = embed(args.db, LocalEncoder(args.model_dir))
         elif args.action == "evaluate":
@@ -79,7 +88,11 @@ def main():
                     result = manual.search(args.query, args.k)
                 else:
                     result = manual.open(args.evidence_id)
-        if isinstance(retrieve, VectorSearch):
+        if isinstance(retrieve, HybridSearch):
+            result.update(method="rrf", model=retrieve.vector_search.encoder.key,
+                          min_score=retrieve.vector_search.min_score, one_per_page=retrieve.one_per_page,
+                          candidates=retrieve.depth(args.k), rrf_constant=RRF_CONSTANT)
+        elif isinstance(retrieve, VectorSearch):
             result.update(method="cosine", model=retrieve.encoder.key, min_score=retrieve.min_score)
     except ImportError:
         parser.error('请安装 PDF 依赖：python -m pip install ".[pdf]"')

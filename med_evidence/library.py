@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 from time import perf_counter
 
+from .hybrid import FusedMatch
 from .index import FTS_SCHEMA, search_index, terms
 from .manual import LIMIT, check_window, extract_passages
 
@@ -147,6 +148,9 @@ def query(path: Path, text: str, k: int = 3, *, search=search_index) -> dict:
     with _snapshot(path) as db:
         for match in search(db, text, k):
             quote = _quote(db, match.key)
-            hits.append(dict(sources=quote["sources"], evidence_id=match.key,
-                             page=quote["page"], snippet=quote["text"][:160], score=match.score))
+            hit = dict(sources=quote["sources"], evidence_id=match.key,
+                       page=quote["page"], snippet=quote["text"][:160], score=match.score)
+            if isinstance(match, FusedMatch):
+                hit.update(bm25_rank=match.bm25_rank, vector_rank=match.vector_rank)
+            hits.append(hit)
     return dict(hits=hits, query_ms=round((perf_counter() - started) * 1000, 3))
