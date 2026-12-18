@@ -42,6 +42,7 @@ def main():
     runner = commands.add_parser("agent", help="让本地模型选择回读和引用的片段，返回工具调用记录")
     runner.add_argument("--max-steps", type=int, default=5, help="包含首次检索在内的步骤上限")
     runner.add_argument("--read-batch", type=int, default=3, help="每步最多回读的片段数")
+    runner.add_argument("--plan", action="store_true", help="按规则拆分双问题或改写弱匹配检索词")
     for command in (ask, runner):
         command.add_argument("question")
         command.add_argument("-k", type=int, default=3)
@@ -96,7 +97,7 @@ def main():
         if args.action == "agent":
             result = agent.run(args.db, args.question, generator.complete, k=args.k, search=retrieve,
                                context_chars=args.context_chars, policy=args.policy,
-                               max_steps=args.max_steps, read_batch=args.read_batch)
+                               max_steps=args.max_steps, read_batch=args.read_batch, plan=args.plan)
         elif args.action == "ask":
             result = qa.ask(args.db, args.question, generator, k=args.k, search=retrieve,
                             context_chars=args.context_chars, policy=args.policy)

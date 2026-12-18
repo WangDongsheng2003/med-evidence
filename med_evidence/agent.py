@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from . import library, qa
+from . import library, planning, qa
 from .index import search_index, validate_query
 
 _SYSTEM = (
@@ -70,8 +70,8 @@ def _read(path, candidates, ids):
 
 
 def run(path: Path, question: str, complete, *, search=search_index, k=3, context_chars=1600,
-        policy="strict", max_steps=5, read_batch=3):
-    """Search once, then let a schema-constrained planner request a read, answer or stop."""
+        policy="strict", max_steps=5, read_batch=3, plan=False):
+    """Collect candidates, then let the model request a read, answer or stop."""
     validate_query(question, k)
     if policy not in qa.POLICIES:
         raise ValueError("未知的拒答策略")
@@ -82,23 +82,32 @@ def run(path: Path, question: str, complete, *, search=search_index, k=3, contex
     if type(context_chars) is not int or not 1 <= context_chars <= 4096:
         raise ValueError("证据字符预算必须为 1 到 4096 的整数")
 
-    hits = library.query(path, question, k, search=search)["hits"]
+    if plan:
+        hits, trace, parts = planning.retrieve(path, question, k, search, max_steps)
+    else:
+        hits = library.query(path, question, k, search=search)["hits"]
+        trace, parts = [dict(tool="search")], []
     unique = {}
     for hit in hits:
         unique.setdefault(hit["evidence_id"], hit)
     pending = dict(enumerate(unique.values(), 1))
     opened = {}
     remaining = context_chars
-    trace = [dict(tool="search", candidates=[
-        dict(id=i, page=h["page"], evidence_id=h["evidence_id"]) for i, h in pending.items()
-    ])]
+    candidates = []
+    for i, hit in pending.items():
+        entry = dict(id=i, page=hit["page"], evidence_id=hit["evidence_id"])
+        if plan:
+            entry["via"] = hit["via"]
+        candidates.append(entry)
+    trace[-1]["candidates"] = candidates
 
     def finish(result):
         return dict(**result, policy=policy, trace=trace, steps=len(trace),
                     evidence_chars=context_chars - remaining)
 
     if not pending:
-        return finish(qa._abstain("no_hits"))
+        reason = "step_limit" if trace[0].get("skipped") == "step_budget" else "no_hits"
+        return finish(qa._abstain(reason))
     while len(trace) < max_steps:
         tools = []
         if opened:
@@ -119,6 +128,11 @@ def run(path: Path, question: str, complete, *, search=search_index, k=3, contex
             return finish(qa._abstain("insufficient_evidence"))
         if tool == "answer":
             result = qa._extract(ids, list(opened.values()), question, policy)
+            if parts and result["status"] == "answered":
+                missing = planning.missing_parts(parts, result["citations"], policy)
+                if missing:
+                    event["missing_parts"] = missing
+                    result = qa._abstain("partial_evidence")
             event["accepted"] = [c["id"] for c in result["citations"]]
             return finish(result)
 

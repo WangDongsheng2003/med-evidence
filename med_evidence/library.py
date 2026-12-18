@@ -142,17 +142,22 @@ def show(path: Path, evidence_id: str) -> dict:
         return _quote(db, evidence_id)
 
 
+def _hits(db, text, k, search):
+    hits = []
+    for match in search(db, text, k):
+        quote = _quote(db, match.key)
+        hit = dict(sources=quote["sources"], evidence_id=match.key,
+                   page=quote["page"], snippet=quote["text"][:160], score=match.score)
+        if isinstance(match, FusedMatch):
+            hit.update(bm25_rank=match.bm25_rank, vector_rank=match.vector_rank)
+        if isinstance(match, RerankedMatch):
+            hit.update(rrf_rank=match.rrf_rank, rrf_score=match.rrf_score)
+        hits.append(hit)
+    return hits
+
+
 def query(path: Path, text: str, k: int = 3, *, search=search_index) -> dict:
     started = perf_counter()
-    hits = []
     with _snapshot(path) as db:
-        for match in search(db, text, k):
-            quote = _quote(db, match.key)
-            hit = dict(sources=quote["sources"], evidence_id=match.key,
-                       page=quote["page"], snippet=quote["text"][:160], score=match.score)
-            if isinstance(match, FusedMatch):
-                hit.update(bm25_rank=match.bm25_rank, vector_rank=match.vector_rank)
-            if isinstance(match, RerankedMatch):
-                hit.update(rrf_rank=match.rrf_rank, rrf_score=match.rrf_score)
-            hits.append(hit)
+        hits = _hits(db, text, k, search)
     return dict(hits=hits, query_ms=round((perf_counter() - started) * 1000, 3))
