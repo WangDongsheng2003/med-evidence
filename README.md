@@ -313,6 +313,32 @@ python -m med_evidence measure examples/mask.png --shape 32 32 --explain --db lo
 
 本功能仅演示合成二维掩膜的计数与单位换算，不执行分割，也不验证图像配准或元数据来源，不用于临床判断。
 
+## React 工作台
+
+在仓库根目录使用 Python 3.11 和 Node.js 24。首次安装并构建页面，然后启动本机服务。
+
+```powershell
+python -m pip install ".[api]"
+npm.cmd --prefix web ci
+npm.cmd --prefix web run build
+python -m med_evidence sync examples --db local/workbench.sqlite3 --chunk-size 60 --overlap 10
+python -m med_evidence serve --db local/workbench.sqlite3
+```
+
+打开 `http://127.0.0.1:8000/`。工作台由 FastAPI 直接提供，页面、图标和请求均使用本机服务。以后只需重新启动服务。未构建页面时仍可使用 API。修改前端后需要重新构建。开发时也可运行 `npm.cmd --prefix web run dev`，开发服务器将接口请求转发到本机 8000 端口。
+
+| 页面 | 可尝试的操作 |
+| --- | --- |
+| 影像测量 | 查看默认合成掩膜，拖动、缩放或切换网格。上传自己的合成灰度 PNG 后核对源尺寸，重新填写行列间距，再点击「开始测量」 |
+| 智能问答 | 在单次问答与多轮 Agent 之间切换。输入会话名并点击「载入会话」恢复记录，点击回答下方的编号查看原文 |
+| 知识检索 | 选择候选数量，输入关键词，查看原始片段、页码和页内偏移 |
+
+首页示例由 `node web/make-sample.mjs` 生成，256 × 256 像素，前景 15,292 像素。示例间距为 0.5 × 0.5 mm，面积为 3,823 mm²。青色和网格只用于预览，服务端读取原始掩膜。前景占比按前景像素数除以掩膜总像素数计算。修改参数后需要重新测量。「查阅手册依据」会传入同一文件与参数并设置 `explain=true`。
+
+检索和基础测量无需生成模型。问答和手册解释需按上文配置 `.[qa]` 与本地模型。浏览器会话存储仅保留最近使用的会话名，问题与引用记录由本机服务管理。加载历史时可回读原文，不恢复旧的工具调用轨迹。
+
+运行 `npm.cmd --prefix web test` 检查输入、引用和错误处理。端到端测试需要本机 Chrome、已配置的指令模型和上述示例服务。运行 `npm.cmd --prefix web run test:browser`，会新建一个测试会话，请使用独立的练习索引。可用环境变量 `WORKBENCH_URL` 指定本机地址，或设置 `BROWSER_CHANNEL=msedge` 使用 Edge。
+
 ## 本地 FastAPI 服务
 
 在仓库根目录用单独的示例索引启动服务。默认仅监听本机回环地址，按 Ctrl+C 停止。

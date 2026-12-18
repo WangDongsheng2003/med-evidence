@@ -30,3 +30,6 @@ fixtures = ["reportlab>=4"]
 
 [tool.setuptools]
 packages = ["med_evidence"]
+
+[tool.setuptools.package-data]
+med_evidence = ["_web/*", "_web/assets/*"]

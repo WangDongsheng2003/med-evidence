@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import agent, library, measurement, qa, sessions
@@ -176,4 +177,8 @@ def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=
                           answer="无法回读手册，请检查本地索引。", citations=[])
         return _result(result)
 
+    # Register last so the optional workbench never masks API routes.
+    web = Path(__file__).with_name("_web")
+    if (web / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=web, html=True), name="workbench")
     return app

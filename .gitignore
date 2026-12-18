@@ -7,6 +7,8 @@ __pycache__/
 !.env.example
 build/
 dist/
+web/node_modules/
+med_evidence/_web/
 local/
 *.gguf
 *.onnx
