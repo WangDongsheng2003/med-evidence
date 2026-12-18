@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from . import agent, library, qa
+from . import agent, library, qa, sessions
 from .benchmark import compare
 from .evaluation import evaluate
 from .hybrid import HybridSearch, RRF_CONSTANT
@@ -43,6 +43,15 @@ def main():
     runner.add_argument("--max-steps", type=int, default=5, help="包含首次检索在内的步骤上限")
     runner.add_argument("--read-batch", type=int, default=3, help="每步最多回读的片段数")
     runner.add_argument("--plan", action="store_true", help="按规则拆分双问题或改写弱匹配检索词")
+    runner.add_argument("--session", help="指定本地会话名，省略时不读写历史")
+    mode = runner.add_mutually_exclusive_group()
+    mode.add_argument("--from-turn", type=int, help="明确接着指定轮次追问")
+    mode.add_argument("--standalone", action="store_true", help="强制开始新话题")
+    runner.add_argument("--memory-chars", type=int, help="允许带入的主题字符数，默认 160")
+    history = commands.add_parser("history", help="查看当前索引版本的本地会话记录")
+    history.add_argument("session")
+    history.add_argument("--answers", action="store_true", help="从当前索引重新读取历史回答的原文")
+    history.add_argument("--limit", type=int, default=sessions.KEEP_TURNS, help="最近的轮次数")
     for command in (ask, runner):
         command.add_argument("question")
         command.add_argument("-k", type=int, default=3)
@@ -66,7 +75,7 @@ def main():
         command.add_argument("--rerank-dir", type=Path, help="对融合候选执行本地交叉编码重排序")
         command.add_argument("--candidates", type=int, help="混合检索每路候选数，默认取 10 和 k 的较大值")
         command.add_argument("--one-per-page", action="store_true", help="融合后每份文档的每页最多保留一条")
-    for command in (sync, query, show, listing, evaluation, build, ask, check, runner):
+    for command in (sync, query, show, listing, evaluation, build, ask, check, runner, history):
         command.add_argument("--db", type=Path, default=Path("local/library.sqlite3"),
                              help="本地索引路径，默认 local/library.sqlite3")
     for command in (search, read, sync):
@@ -78,6 +87,10 @@ def main():
         return
     try:
         retrieve = search_index
+        if args.action == "agent" and args.session is None and (
+            args.from_turn is not None or args.standalone or args.memory_chars is not None
+        ):
+            parser.error("会话参数需要同时指定 --session")
         if args.action in ("ask", "evaluate-qa", "agent"):
             generator = None if getattr(args, "preview", False) else qa.LocalChat(args.llm)
         if args.action in ("query", "evaluate", "ask", "evaluate-qa", "agent"):
@@ -95,9 +108,18 @@ def main():
                     retrieve = HybridSearch(vector, args.candidates, one_per_page=args.one_per_page,
                                             reranker=reranker)
         if args.action == "agent":
-            result = agent.run(args.db, args.question, generator.complete, k=args.k, search=retrieve,
-                               context_chars=args.context_chars, policy=args.policy,
-                               max_steps=args.max_steps, read_batch=args.read_batch, plan=args.plan)
+            options = dict(k=args.k, search=retrieve, context_chars=args.context_chars,
+                           policy=args.policy, max_steps=args.max_steps,
+                           read_batch=args.read_batch, plan=args.plan)
+            if args.session is None:
+                result = agent.run(args.db, args.question, generator.complete, **options)
+            else:
+                result = sessions.chat(args.db, args.session, args.question, generator.complete,
+                                       from_turn=args.from_turn, standalone=args.standalone,
+                                       memory_chars=160 if args.memory_chars is None else args.memory_chars,
+                                       **options)
+        elif args.action == "history":
+            result = sessions.history(args.db, args.session, args.limit, answers=args.answers)
         elif args.action == "ask":
             result = qa.ask(args.db, args.question, generator, k=args.k, search=retrieve,
                             context_chars=args.context_chars, policy=args.policy)

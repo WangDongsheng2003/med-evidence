@@ -155,6 +155,10 @@ def _extract(ids, evidence, question, policy):
     required = 1 if policy == "relaxed" else min(2, len(query_terms))
     if not shared or len(shared) < required:
         return _abstain("weak_overlap")
+    return _render(citations)
+
+
+def _render(citations):
     # Never let generated prose change negation, quantities or units in the source.
     answer = "\n".join(f"[{c['id']}] {' '.join(c['text'].split())}" for c in citations)
     return dict(status="answered", answer=answer, citations=citations)

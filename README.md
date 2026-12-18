@@ -249,6 +249,26 @@ python -m med_evidence agent "像素间距缺失时保留什么？掩膜尺寸�
 
 启用后，`trace` 会包含原问题和实际检索文本，分享前注意脱敏。最后一条检索记录中的 `candidates` 列出合并结果，每个候选的 `via` 表示命中它的检索步骤序号。规则只检查文字重合，无法保证两问都得到完整解释。补查也可能挤掉原本相关的片段，适合结合实际题集做对照。
 
+## 本地多轮对话
+
+使用问答章节的本地模型和索引。给 `agent` 指定会话名后可以跨进程追问。下面的第一条命令记录当前轮次，便于重复演示时回到同一问题。
+
+```powershell
+$chat = @("--db", "local/qa.sqlite3", "--session", "demo")
+$first = python -m med_evidence agent "像素间距缺失时保留什么？" @chat | ConvertFrom-Json
+$first.answer
+python -m med_evidence agent "这种情况下还能输出平方毫米面积吗？" @chat
+python -m med_evidence agent "掩膜尺寸不一致时怎么办？" @chat --standalone
+python -m med_evidence agent "还需要核对什么？" @chat --from-turn $first.turn
+python -m med_evidence history demo --db local/qa.sqlite3 --limit 4 --answers
+```
+
+- 默认不保存历史。开启会话后，按索引文件和会话名分开保存最近 20 轮。会话名区分大小写，允许 1 到 64 个文字、数字、短横线或下划线。会话名仅用于本机区分对话，不提供身份认证或用户访问控制。
+- 以“这种情况下”“这时”“那还”等开头时，程序尝试沿用紧邻上一轮成功回答的主题。其他问句默认独立处理。`--from-turn` 可指定保留范围内的某一轮，`--standalone` 可强制换题。遇到历史缺失、上一轮拒答、双问题指代不清或超出预算时，返回 `clarify`，不调用模型、不新增轮次。
+- `from_turn` 记录本次参考的轮次，`effective_question` 展示实际提交给 Agent 的问题。条件句优先保留开头的条件，其他情况沿用原提问。连续追问只继承这个主题。历史主题默认不超过 160 个字符，可用 `--memory-chars` 调整，合并后最多 400 个字符。原文预算仍由 `--context-chars` 控制。
+- 追问每次重新检索。引用还须同时匹配历史主题和新问题的用词，无可用片段时返回 `weak_follow_up`。这是保守的文字规则，可能漏掉同义表达或需要跨段推理的证据。
+- 会话数据在索引旁的 `<索引文件名>.sessions.sqlite3` 中明文存储，包含用户问题、主题、状态和引用编号。请使用合成或已脱敏的资料。回答正文通过 `history --answers` 从索引回读。文档清单、内容摘要或切分设置变化后，旧版本的记录不参与当前对话。同一会话并发写入时，过期的请求会收到冲突提示。
+
 ## 检索与回读
 
 1. 逐页提取 PDF 文本。默认每段最多 400 个字符，相邻片段不重叠，优先选取后半段的句末或换行。物理页码从 1 开始。
