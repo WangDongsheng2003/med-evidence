@@ -142,6 +142,9 @@ def chat(path: Path, session: str, question: str, complete, *, from_turn=None,
         parent = wanted
 
     result = agent.run(path, effective, complete, **options)
+    if result["status"] == "failed":
+        return dict(**result, session=session, turn=None, from_turn=parent,
+                    effective_question=effective, memory_chars=len(topic or ""))
     if parent and result["status"] == "answered":
         _check_follow_up(result, topic, question)
     if _version(path) != version:

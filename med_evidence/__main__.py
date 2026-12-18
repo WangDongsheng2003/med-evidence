@@ -12,6 +12,7 @@ from .index import search_index
 from .inference import LocalEncoder, LocalReranker
 from .manual import load
 from .qa_evaluation import evaluate_qa
+from .timed_chat import TimedChat
 from .vectors import VectorSearch, embed
 
 
@@ -55,6 +56,12 @@ def main():
     mode.add_argument("--from-turn", type=int, help="明确接着指定轮次追问")
     mode.add_argument("--standalone", action="store_true", help="强制开始新话题")
     runner.add_argument("--memory-chars", type=int, help="允许带入的主题字符数，默认 160")
+    for command in (runner, measure):
+        command.add_argument("--model-timeout", type=float, help="单次推理超时秒数，指定后启用独立进程")
+        command.add_argument("--retries", type=int, choices=(0, 1, 2), default=0,
+                             help="整轮超时或断连的重试额度，默认 0")
+        command.add_argument("--allow-page", type=int, action="append", dest="allow_pages",
+                             help="只允许模型回读指定物理页，可重复指定，作用于索引中的每份文档")
     history = commands.add_parser("history", help="查看当前索引版本的本地会话记录")
     history.add_argument("session")
     history.add_argument("--answers", action="store_true", help="从当前索引重新读取历史回答的原文")
@@ -92,14 +99,22 @@ def main():
     if args.action == "compare":
         compare()
         return
+    worker = None
     try:
         retrieve = search_index
+        if args.action == "measure" and not args.explain and (
+            args.model_timeout is not None or args.retries or args.allow_pages is not None
+        ):
+            parser.error("测量时使用推理限制或页码限制需要同时指定 --explain")
         if args.action == "agent" and args.session is None and (
             args.from_turn is not None or args.standalone or args.memory_chars is not None
         ):
             parser.error("会话参数需要同时指定 --session")
         # Reserve the Windows C++ runtime before importing the PNG decoder or ONNX.
-        if args.action in ("ask", "evaluate-qa", "agent") or (args.action == "measure" and args.explain):
+        if args.action in ("agent", "measure") and args.model_timeout is not None:
+            worker = TimedChat(args.llm, args.model_timeout)
+            generator = worker
+        elif args.action in ("ask", "evaluate-qa", "agent") or (args.action == "measure" and args.explain):
             generator = None if getattr(args, "preview", False) else qa.LocalChat(args.llm)
         if args.action == "measure":
             facts = measurement.measure(args.mask, args.shape, args.spacing)
@@ -123,7 +138,8 @@ def main():
         if args.action == "agent":
             options = dict(k=args.k, search=retrieve, context_chars=args.context_chars,
                            policy=args.policy, max_steps=args.max_steps,
-                           read_batch=args.read_batch, plan=args.plan)
+                           read_batch=args.read_batch, plan=args.plan,
+                           retries=args.retries, allow_pages=args.allow_pages)
             if args.session is None:
                 result = agent.run(args.db, args.question, generator.complete, **options)
             else:
@@ -133,7 +149,8 @@ def main():
                                        **options)
         elif args.action == "measure":
             result = measurement.explain(args.db, facts, generator.complete, k=args.k,
-                                         search=retrieve, context_chars=args.context_chars)
+                                         search=retrieve, context_chars=args.context_chars,
+                                         retries=args.retries, allow_pages=args.allow_pages)
         elif args.action == "history":
             result = sessions.history(args.db, args.session, args.limit, answers=args.answers)
         elif args.action == "ask":
@@ -178,6 +195,9 @@ def main():
         parser.error('请安装 PDF 依赖：python -m pip install ".[pdf]"')
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
         parser.error(str(exc))
+    finally:
+        if worker is not None:
+            worker.close()
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

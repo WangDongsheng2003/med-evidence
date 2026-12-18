@@ -87,14 +87,16 @@ _RULES = {
 }
 
 
-def explain(db: Path, facts, complete, *, search=search_index, k=3, context_chars=1600):
+def explain(db: Path, facts, complete, *, search=search_index, k=3, context_chars=1600,
+            retries=0, allow_pages=None):
     """One fixed measurement step precedes the agent's bounded document lookup."""
     key = facts["rule"]
     question, rule = _RULES["missing_spacing" if key == "invalid_spacing" else key]
     if not db.is_file():
         return dict(measurement=facts, question=question, **qa._abstain("missing_index"),
                     trace=[dict(tool="measure", rule=key)], steps=1, evidence_chars=0)
-    result = agent.run(db, question, complete, search=search, k=k, context_chars=context_chars)
+    result = agent.run(db, question, complete, search=search, k=k, context_chars=context_chars,
+                       retries=retries, allow_pages=allow_pages)
     if result["status"] == "answered":
         # Check the whole rule, not just shared tokens such as "面积".
         matches = []

@@ -27,6 +27,14 @@ _SCHEMA = {
 }
 
 
+class ModelUnavailable(ValueError):
+    """The local model or its runtime could not be loaded."""
+
+
+class GenerationError(RuntimeError):
+    """Inference failed or returned a truncated completion."""
+
+
 class LocalChat:
     """Load only on the first non-empty request. Reuse the model across questions."""
 
@@ -43,16 +51,16 @@ class LocalChat:
 
     def _load(self):
         if not self.path.is_file():
-            raise ValueError("找不到本地指令模型，请指定 --llm 或用 --preview 检查上下文")
+            raise ModelUnavailable("找不到本地指令模型，请指定 --llm 或用 --preview 检查上下文")
         try:
             from llama_cpp import Llama
         except (ImportError, OSError) as exc:
-            raise ValueError('请安装并检查本地问答依赖：python -m pip install ".[qa]"') from exc
+            raise ModelUnavailable('请安装并检查本地问答依赖：python -m pip install ".[qa]"') from exc
         try:
             return Llama(model_path=str(self.path), n_ctx=4096, n_threads=4, n_gpu_layers=0,
                          verbose=False, seed=42)
         except Exception as exc:
-            raise ValueError("无法加载本地 GGUF 指令模型，请检查文件与运行环境") from exc
+            raise ModelUnavailable("无法加载本地 GGUF 指令模型，请检查文件与运行环境") from exc
 
     def __call__(self, messages):
         return self.complete(messages, _SCHEMA)
@@ -69,8 +77,10 @@ class LocalChat:
             if choice["finish_reason"] != "stop":
                 raise RuntimeError("模型输出不完整")
             return choice["message"]["content"]
+        except (TimeoutError, ConnectionError):
+            raise
         except Exception as exc:
-            raise RuntimeError("生成失败或输出未完成，请检查模型并尝试减小 --context-chars") from exc
+            raise GenerationError("生成失败或输出未完成，请检查模型并尝试减小 --context-chars") from exc
 
 
 def _context(db, question, search, k, budget):
