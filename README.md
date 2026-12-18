@@ -2,6 +2,42 @@
 
 本地检索影像研究手册，按页核对引用。输入中英文关键词后，命令行返回候选片段、物理页码和证据 ID。通过 ID 可以查看原文与页内字符位置。
 
+## 用 Docker 运行工作台
+
+在仓库根目录使用 Docker Compose 和 Linux 容器。首次构建需要联网获取基础镜像及依赖，无需在宿主机安装 Python 或 Node.js。请选择一种配置启动，两种配置共用端口和数据卷。
+
+**轻量版** 包含 React 页面、FastAPI、示例手册、关键词检索、证据回读和二维掩膜测量。未挂载模型时，依赖推理的问答不可用，测量仍可单独使用。
+
+```powershell
+docker compose up -d --build --wait
+docker compose ps
+```
+
+**本地模型版** 额外安装 CPU 推理依赖。先自行准备兼容的 GGUF 指令模型，放在 `local/generator/model.gguf`。以下命令只读挂载这一个文件，不复制权重到镜像。文件不存在时挂载失败，先检查文件名和位置。两种配置均使用 BM25，向量检索与重排可按后文的本地命令运行。
+
+```powershell
+docker compose -f compose.yaml -f compose.model.yaml up -d --build --wait
+```
+
+浏览器打开 `http://127.0.0.1:8023/`。端口被占用时先在 PowerShell 设置 `$env:MED_PORT = "8024"`，再执行启动命令并改用对应地址。服务仅发布到本机回环地址。单用户演示没有登录校验，请仅使用合成数据。
+
+| 位置 | 用途 |
+| --- | --- |
+| `/app` | 只读应用、编译后的页面和自编示例手册。Node.js 只用于构建 |
+| `/data` | 命名卷 `demo-data`，保存示例索引及会话数据库。启动时以 60 字符、重叠 10 字符增量同步内置手册 |
+| `/models/model.gguf` | 模型版只读绑定挂载。宿主机模型由使用者管理 |
+| `/tmp` | 96 MiB 临时空间，容器停止后内容丢弃 |
+
+查看状态可用 `docker compose ps` 和 `docker compose logs --tail 50 workbench`。健康检查验证服务响应与索引文件存在性。首次问答时才加载模型。容器使用独立的索引和会话，不会读取本机已有的 SQLite 文件。正常停止使用 `docker compose down`，保留命名卷。重启时使用对应版本的启动命令，镜像未改动可省略 `--build`。不要加 `-v`，该选项会删除卷内会话。
+
+**可选验证**。在装有 `.[test]` 的 Python 环境中执行以下命令，验证轻量版接口，再替换容器并回读指定会话。模型版使用相同流程，每条 Python 命令加 `--model`，每条 Compose 命令都带上两个配置文件。
+
+```powershell
+python deploy/check.py --session demo-check
+docker compose up -d --no-build --force-recreate --wait
+python deploy/check.py --session demo-check --resume
+```
+
 ## 快速体验
 
 使用 Python 3.11 或更高版本，需启用 SQLite FTS5。在仓库根目录执行以下命令。

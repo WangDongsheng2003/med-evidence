@@ -1,0 +1,13 @@
+services:
+  workbench:
+    image: med-evidence-workbench:cpu
+    build:
+      args:
+        RUNTIME: inference
+    volumes:
+      - type: bind
+        source: ./local/generator/model.gguf
+        target: /models/model.gguf
+        read_only: true
+        bind:
+          create_host_path: false

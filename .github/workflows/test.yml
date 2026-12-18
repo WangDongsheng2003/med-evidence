@@ -21,3 +21,14 @@ jobs:
       - run: python -m pip install ".[api,test]"
       - run: python -m unittest discover -s tests -v
       - run: python -m med_evidence compare
+      - name: Run the local demo without model weights
+        run: |
+          docker compose -f compose.yaml -f compose.model.yaml config --quiet
+          docker compose up --build -d --wait --wait-timeout 90
+          python deploy/check.py --session ci-demo
+          docker compose up --no-build --force-recreate -d --wait --wait-timeout 90
+          python deploy/check.py --session ci-demo --resume
+      - if: failure()
+        run: docker compose logs --tail 60
+      - if: always()
+        run: docker compose down
