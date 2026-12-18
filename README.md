@@ -269,6 +269,33 @@ python -m med_evidence history demo --db local/qa.sqlite3 --limit 4 --answers
 - 追问每次重新检索。引用还须同时匹配历史主题和新问题的用词，无可用片段时返回 `weak_follow_up`。这是保守的文字规则，可能漏掉同义表达或需要跨段推理的证据。
 - 会话数据在索引旁的 `<索引文件名>.sessions.sqlite3` 中明文存储，包含用户问题、主题、状态和引用编号。请使用合成或已脱敏的资料。回答正文通过 `history --answers` 从索引回读。文档清单、内容摘要或切分设置变化后，旧版本的记录不参与当前对话。同一会话并发写入时，过期的请求会收到冲突提示。
 
+## 二维掩膜测量与规则核对
+
+安装 `.[pdf]` 后可直接测量，无需模型或索引。示例是 32×32 的合成灰度 PNG，中央 10×10 个像素为白色。只接受 8 位、单帧、无透明度、像素值为 0 或 255 的掩膜，白色为前景。单文件上限 16 MiB，每边最多 16384 像素，像素总数不超过 16777216。
+
+```powershell
+python -m med_evidence measure examples/mask.png --shape 32 32
+python -m med_evidence measure examples/mask.png --shape 32 32 --spacing 0.5 0.5
+python -m med_evidence measure examples/mask.png --shape 64 64 --spacing 0.5 0.5
+```
+
+`--shape` 填源图像的高、宽，`--spacing` 填行、列间距，单位为毫米。程序不从 PNG 的打印分辨率推算物理间距。三个命令都返回 100 个前景像素，只有第二条可以换算面积，得到 100 × 0.5 × 0.5 = 25 mm²。尺寸不符时优先报告尺寸问题。缺少间距、间距无效或尺寸不符时 `area_mm2` 为 `null`。已知间距且尺寸匹配的空掩膜面积为 0。
+
+完成本地问答模型配置后可用 `--explain` 查找依据。请使用单独的示例索引，避免替换现有资料。
+
+```powershell
+python -m med_evidence sync examples --db local/demo.sqlite3 --chunk-size 60 --overlap 10
+python -m med_evidence measure examples/mask.png --shape 32 32 --explain --db local/demo.sqlite3
+```
+
+一次本地测量后，程序按测量状态生成规则问题，复用 Agent 的检索、回读和引用检查，最多再执行 5 步。模型接收问题和手册片段，不接收掩膜文件或路径。可选的模型、检索及索引参数只在 `--explain` 下生效。
+
+- `measurement` 保存像素数、面积、输入摘要及原因。可用 SHA-256 核对原始掩膜文件。
+- `answer` 只摘录与当前情况对应的规则。方括号中的编号对应 `citations[].id`，物理页码看 `page`。可用同一索引的 `show` 命令回读 `evidence_id`。
+- `status` 描述手册依据是否充分。缺少索引、没有命中或没有匹配规则时，返回 `abstained` 和空引用，保留测量结果。当前按示例手册的完整规则句核对，改写措辞或跨片段的规则可能被拒绝。
+
+本功能仅演示合成二维掩膜的计数与单位换算，不执行分割，也不验证图像配准或元数据来源，不用于临床判断。
+
 ## 检索与回读
 
 1. 逐页提取 PDF 文本。默认每段最多 400 个字符，相邻片段不重叠，优先选取后半段的句末或换行。物理页码从 1 开始。

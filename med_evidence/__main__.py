@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from . import agent, library, qa, sessions
+from . import agent, library, measurement, qa, sessions
 from .benchmark import compare
 from .evaluation import evaluate
 from .hybrid import HybridSearch, RRF_CONSTANT
@@ -39,6 +39,13 @@ def main():
     evaluation.add_argument("-k", type=int, default=3)
     evaluation.add_argument("--details", action="store_true", help="列出每题的标注页、实际排名及得分")
     ask = commands.add_parser("ask", help="基于已同步的文档回答问题并返回可回读的引用")
+    measure = commands.add_parser("measure", help="统计二值掩膜前景像素，可选回读手册依据")
+    measure.add_argument("mask", type=Path, help="8 位灰度 PNG，前景 255，背景 0")
+    measure.add_argument("--shape", type=int, nargs=2, required=True, metavar=("HEIGHT", "WIDTH"),
+                         help="源图像的高和宽")
+    measure.add_argument("--spacing", type=float, nargs=2, metavar=("ROW", "COL"), help="行列间距，单位 mm")
+    measure.add_argument("--explain", action="store_true", help="启用后续检索及模型参数，回读测量规则")
+    measure.add_argument("-k", type=int, default=3, help="解释时检索的片段数")
     runner = commands.add_parser("agent", help="让本地模型选择回读和引用的片段，返回工具调用记录")
     runner.add_argument("--max-steps", type=int, default=5, help="包含首次检索在内的步骤上限")
     runner.add_argument("--read-batch", type=int, default=3, help="每步最多回读的片段数")
@@ -60,22 +67,22 @@ def main():
     check.add_argument("dataset", type=Path, help="JSON 格式的问答评测集")
     check.add_argument("-k", type=int, default=3)
     check.add_argument("--details", action="store_true", help="逐题查看引用页、缺失短语和拒答原因")
-    for command in (ask, check, runner):
+    for command in (ask, check, runner, measure):
         command.add_argument("--llm", type=Path, default=Path("local/generator/model.gguf"),
                              help="本地指令模型路径，默认 local/generator/model.gguf")
         command.add_argument("--context-chars", type=int, default=1600, help="证据原文总字符数上限")
     ask.add_argument("--preview", action="store_true", help="仅查看送给生成模型的消息，不生成回答")
     build = commands.add_parser("embed", help="为已同步的片段生成本地向量")
-    for command in (build, query, evaluation, ask, check, runner):
+    for command in (build, query, evaluation, ask, check, runner, measure):
         command.add_argument("--model-dir", type=Path, required=command is build,
                              help="本地 ONNX 模型目录，检索时省略本参数使用 BM25")
-    for command in (query, evaluation, ask, check, runner):
+    for command in (query, evaluation, ask, check, runner, measure):
         command.add_argument("--min-score", type=float, help="向量余弦相似度下限，默认不过滤")
         command.add_argument("--hybrid", action="store_true", help="用 RRF 融合 BM25 和向量排名")
         command.add_argument("--rerank-dir", type=Path, help="对融合候选执行本地交叉编码重排序")
         command.add_argument("--candidates", type=int, help="混合检索每路候选数，默认取 10 和 k 的较大值")
         command.add_argument("--one-per-page", action="store_true", help="融合后每份文档的每页最多保留一条")
-    for command in (sync, query, show, listing, evaluation, build, ask, check, runner, history):
+    for command in (sync, query, show, listing, evaluation, build, ask, check, runner, history, measure):
         command.add_argument("--db", type=Path, default=Path("local/library.sqlite3"),
                              help="本地索引路径，默认 local/library.sqlite3")
     for command in (search, read, sync):
@@ -91,9 +98,15 @@ def main():
             args.from_turn is not None or args.standalone or args.memory_chars is not None
         ):
             parser.error("会话参数需要同时指定 --session")
-        if args.action in ("ask", "evaluate-qa", "agent"):
+        # Reserve the Windows C++ runtime before importing the PNG decoder or ONNX.
+        if args.action in ("ask", "evaluate-qa", "agent") or (args.action == "measure" and args.explain):
             generator = None if getattr(args, "preview", False) else qa.LocalChat(args.llm)
-        if args.action in ("query", "evaluate", "ask", "evaluate-qa", "agent"):
+        if args.action == "measure":
+            facts = measurement.measure(args.mask, args.shape, args.spacing)
+            if not args.explain:
+                print(json.dumps(dict(measurement=facts), ensure_ascii=False, indent=2))
+                return
+        if args.action in ("query", "evaluate", "ask", "evaluate-qa", "agent", "measure"):
             if args.rerank_dir and not args.hybrid:
                 parser.error("--rerank-dir 需要同时指定 --hybrid 和 --model-dir")
             if not args.hybrid and (args.candidates is not None or args.one_per_page):
@@ -118,6 +131,9 @@ def main():
                                        from_turn=args.from_turn, standalone=args.standalone,
                                        memory_chars=160 if args.memory_chars is None else args.memory_chars,
                                        **options)
+        elif args.action == "measure":
+            result = measurement.explain(args.db, facts, generator.complete, k=args.k,
+                                         search=retrieve, context_chars=args.context_chars)
         elif args.action == "history":
             result = sessions.history(args.db, args.session, args.limit, answers=args.answers)
         elif args.action == "ask":
