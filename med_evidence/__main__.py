@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from . import library
+from . import library, qa
 from .benchmark import compare
 from .evaluation import evaluate
 from .hybrid import HybridSearch, RRF_CONSTANT
@@ -37,17 +37,24 @@ def main():
     evaluation.add_argument("dataset", type=Path, help="JSON 格式的评测集")
     evaluation.add_argument("-k", type=int, default=3)
     evaluation.add_argument("--details", action="store_true", help="列出每题的标注页、实际排名及得分")
+    ask = commands.add_parser("ask", help="基于已同步的文档回答问题并返回可回读的引用")
+    ask.add_argument("question")
+    ask.add_argument("-k", type=int, default=3)
+    ask.add_argument("--llm", type=Path, default=Path("local/generator/model.gguf"),
+                     help="本地指令模型路径，默认 local/generator/model.gguf")
+    ask.add_argument("--context-chars", type=int, default=1600, help="证据原文总字符数上限")
+    ask.add_argument("--preview", action="store_true", help="仅查看送给生成模型的消息，不生成回答")
     build = commands.add_parser("embed", help="为已同步的片段生成本地向量")
-    for command in (build, query, evaluation):
+    for command in (build, query, evaluation, ask):
         command.add_argument("--model-dir", type=Path, required=command is build,
-                             help="本地 ONNX 模型目录，查询和评测省略本参数时使用 BM25")
-    for command in (query, evaluation):
+                             help="本地 ONNX 模型目录，检索时省略本参数使用 BM25")
+    for command in (query, evaluation, ask):
         command.add_argument("--min-score", type=float, help="向量余弦相似度下限，默认不过滤")
         command.add_argument("--hybrid", action="store_true", help="用 RRF 融合 BM25 和向量排名")
         command.add_argument("--rerank-dir", type=Path, help="对融合候选执行本地交叉编码重排序")
         command.add_argument("--candidates", type=int, help="混合检索每路候选数，默认取 10 和 k 的较大值")
         command.add_argument("--one-per-page", action="store_true", help="融合后每份文档的每页最多保留一条")
-    for command in (sync, query, show, listing, evaluation, build):
+    for command in (sync, query, show, listing, evaluation, build, ask):
         command.add_argument("--db", type=Path, default=Path("local/library.sqlite3"),
                              help="本地索引路径，默认 local/library.sqlite3")
     for command in (search, read, sync):
@@ -59,7 +66,9 @@ def main():
         return
     try:
         retrieve = search_index
-        if args.action in ("query", "evaluate"):
+        if args.action == "ask":
+            generator = None if args.preview else qa.LocalChat(args.llm)
+        if args.action in ("query", "evaluate", "ask"):
             if args.rerank_dir and not args.hybrid:
                 parser.error("--rerank-dir 需要同时指定 --hybrid 和 --model-dir")
             if not args.hybrid and (args.candidates is not None or args.one_per_page):
@@ -73,7 +82,10 @@ def main():
                     reranker = LocalReranker(args.rerank_dir) if args.rerank_dir else None
                     retrieve = HybridSearch(vector, args.candidates, one_per_page=args.one_per_page,
                                             reranker=reranker)
-        if args.action == "embed":
+        if args.action == "ask":
+            result = qa.ask(args.db, args.question, generator, k=args.k, search=retrieve,
+                            context_chars=args.context_chars)
+        elif args.action == "embed":
             result = embed(args.db, LocalEncoder(args.model_dir))
         elif args.action == "evaluate":
             result = evaluate(args.db, args.dataset, args.k, search=retrieve)

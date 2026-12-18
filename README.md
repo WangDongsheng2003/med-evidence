@@ -130,6 +130,38 @@ python -m med_evidence evaluate examples/evaluation.json @options --rerank-dir l
 
 结果中的 `score` 是重排序模型的原始分数，可以为负值。`rrf_rank` 和 `rrf_score` 记录融合阶段的名次与分数。`--min-score` 仍只过滤向量候选。重排序不会自动拒绝无答案问题。移除 `--rerank-dir` 即可复用原有 RRF 排序，切换重排序模型无需重新生成文档向量。
 
+## 使用本地模型做抽取式问答
+
+先用 `--preview` 检查问题和证据。这个步骤无需生成模型。已有索引时可直接运行第二条命令。
+
+```powershell
+python -m med_evidence sync examples --db local/qa.sqlite3
+python -m med_evidence ask "像素间距缺失时保留什么" --db local/qa.sqlite3 --preview
+```
+
+要生成回答，请准备可信的 GGUF 指令模型，需内置兼容的对话模板并支持中文。将文件放在 `local/generator/model.gguf`，也可用 `--llm` 指定路径。安装可选依赖时，若当前平台没有预编译包，需要本地 C++ 编译环境。
+
+```powershell
+python -m pip install ".[qa]"
+$result = python -m med_evidence ask "像素间距缺失时保留什么" --db local/qa.sqlite3 | ConvertFrom-Json
+$result.answer
+foreach ($citation in $result.citations) {
+    python -m med_evidence show $citation.evidence_id --db local/qa.sqlite3
+}
+```
+
+在同一份索引上，`ask` 可复用 `query` 的检索参数。默认使用 BM25。已准备好前两节的向量索引和模型时，可以尝试：
+
+```powershell
+python -m med_evidence ask "哪些异常情况会导致不能换算面积" --db local/vectors.sqlite3 --model-dir local/encoder --hybrid --min-score 0.5 --rerank-dir local/reranker -k 3
+```
+
+- 从前 K 条结果取完整片段，按证据 ID 去重。超出剩余预算的片段整段跳过。`--context-chars` 默认 1600，只计算原文字符数。模型的 4096 个 token 窗口还需容纳问题、模板和输出，超长时可调低预算。
+- 模型只生成选中片段的编号数组。程序校验编号后拼接原文作为回答，展示时合并连续空白。`citations` 保留原始文本、文件名、页码、证据 ID 和本轮编号。回答中的方括号编号对应本轮片段，页码请看 `page`。
+- 每个入选片段需与问题至少共享一个检索词。全部引用合计至少覆盖两个不同的查询词，只有一个查询词时要求匹配该词。中文按相邻双字切词。这条保守规则可能误拒同义改写，也可能放过包含多个相同词的无关片段。
+- `answered` 表示返回了带引用的原文摘录。`abstained` 表示拒答，`reason` 区分零命中、预算不足、模型未选中资料、格式错误、无效引用和词语匹配不足。模型加载失败或输出被截断会报错。
+- 引用可回读只能证明片段的来源。切分时可能丢失上下文，模型也可能选择多余或不完整的片段。请对照原文核查适用条件。示例仅演示软件行为。
+
 ## 检索与回读
 
 1. 逐页提取 PDF 文本。默认每段最多 400 个字符，相邻片段不重叠，优先选取后半段的句末或换行。物理页码从 1 开始。

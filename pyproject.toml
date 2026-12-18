@@ -11,6 +11,7 @@ dependencies = []
 
 [project.optional-dependencies]
 pdf = ["PyMuPDF>=1.24.4"]
+qa = ["llama-cpp-python==0.3.18"]
 vector = [
     "numpy>=1.26,<3",
     "onnxruntime==1.20.1; sys_platform == 'win32' and python_version == '3.11'",
