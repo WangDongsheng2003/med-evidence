@@ -98,6 +98,18 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(events[-1][0], "error")
                 self.assertFalse(await self.history())
 
+    async def test_cloud_failures_are_distinct_and_do_not_echo_details(self):
+        blocked = httpx.ConnectError("private")
+        blocked.__cause__ = OSError("private")
+        blocked.__cause__.__context__ = ExceptionGroup("private", [PermissionError(13, "private")])
+        for failure, message in [(blocked, "系统阻止"), (httpx.ConnectError("private"), "直连"),
+                                 (httpx.ReadError("private"), "通信中断"),
+                                 (ValueError("private"), "无法解析")]:
+            with patch.object(httpx.AsyncClient, "stream", side_effect=failure):
+                with self.assertRaisesRegex(deepseek.CloudError, message) as raised:
+                    await anext(deepseek.stream("unused", {}))
+                self.assertNotIn("private", str(raised.exception))
+
     async def test_upstream_frames(self):
         def packet(text, finish=None):
             choice = dict(delta=dict(content=text), finish_reason=finish)

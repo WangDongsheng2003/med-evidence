@@ -3,6 +3,8 @@ import asyncio
 from hashlib import sha256
 import json
 import re
+import socket
+import ssl
 
 import httpx
 
@@ -70,6 +72,29 @@ async def lines(response):
     raise CloudError("连接提前结束，本轮未保存。")
 
 
+def _connection_message(error):
+    """Inspect nested address failures without displaying request data."""
+    pending = [error]
+    seen = set()
+    while pending:
+        exc = pending.pop()
+        if id(exc) in seen:
+            continue
+        seen.add(id(exc))
+        if isinstance(exc, PermissionError):
+            return "系统阻止了工作台连接 DeepSeek。请在允许联网的本机环境中重启工作台。"
+        if isinstance(exc, ssl.SSLCertVerificationError):
+            return "无法验证 DeepSeek 的 HTTPS 证书，请检查系统时间和证书配置。"
+        if isinstance(exc, socket.gaierror):
+            return "无法解析 api.deepseek.com，请检查本机网络和 DNS。"
+        if isinstance(exc, BaseExceptionGroup):
+            pending.extend(exc.exceptions)
+        cause = exc.__cause__ or exc.__context__
+        if cause is not None:
+            pending.append(cause)
+    return "工作台无法连接 api.deepseek.com，请检查本机网络是否允许直连。"
+
+
 async def stream(key, data):
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(45, connect=10), trust_env=False,
@@ -85,8 +110,12 @@ async def stream(key, data):
                     yield line
     except (httpx.TimeoutException, asyncio.TimeoutError):
         raise CloudError("DeepSeek 请求超时，本轮未保存。") from None
-    except (httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
-        raise CloudError("DeepSeek 连接或响应异常，本轮未保存。") from None
+    except (httpx.ConnectError, PermissionError) as exc:
+        raise CloudError(_connection_message(exc)) from None
+    except httpx.HTTPError:
+        raise CloudError("与 DeepSeek 的通信中断，本轮未保存。") from None
+    except (ValueError, TypeError, AttributeError, KeyError, RecursionError):
+        raise CloudError("无法解析 DeepSeek 返回的数据，本轮未保存。") from None
 
 
 def excerpt(line, evidence, question, seen):
