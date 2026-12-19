@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from statistics import mean
 
-from .index import search_index
+from .index import search_index, validate_query
 from .library import _snapshot
 
 
@@ -50,24 +50,33 @@ def _labels(db, documents, labels, number):
     return relevant
 
 
-def evaluate(path: Path, dataset: Path, k: int = 3, *, search=search_index) -> dict:
+def _dataset(db, dataset, k):
     data = json.loads(dataset.read_text(encoding="utf-8-sig"))
     if not isinstance(data, dict) or not isinstance(data.get("cases"), list) or not data["cases"]:
         raise ValueError("cases 必须是非空问题列表")
-    results = []
+    documents = data.get("documents")
+    names = _validate_documents(db, documents)
+    size, overlap = db.execute("SELECT chunk_size, overlap FROM med_evidence_v1").fetchone()
     seen = set()
+    cases = []
+    for number, case in enumerate(data["cases"], 1):
+        if not isinstance(case, dict) or not isinstance(case.get("query"), str):
+            raise ValueError(f"第 {number} 题缺少有效的 query")
+        query = case["query"].strip()
+        validate_query(query, k)
+        if query in seen:
+            raise ValueError(f"第 {number} 题重复")
+        seen.add(query)
+        relevant = _labels(db, documents, case.get("relevant"), number)
+        cases.append((query, relevant, case.get("phrases", [])))
+    return dict(k=k, chunk_size=size, overlap=overlap, documents=documents), names, cases
+
+
+def evaluate(path: Path, dataset: Path, k: int = 3, *, search=search_index) -> dict:
+    results = []
     with _snapshot(path) as db:
-        documents = data.get("documents")
-        names = _validate_documents(db, documents)
-        size, overlap = db.execute("SELECT chunk_size, overlap FROM med_evidence_v1").fetchone()
-        for number, case in enumerate(data["cases"], 1):
-            if not isinstance(case, dict) or not isinstance(case.get("query"), str):
-                raise ValueError(f"第 {number} 题缺少有效的 query")
-            query = case["query"].strip()
-            if query in seen:
-                raise ValueError(f"第 {number} 题重复")
-            seen.add(query)
-            relevant = _labels(db, documents, case.get("relevant"), number)
+        metadata, names, cases = _dataset(db, dataset, k)
+        for query, relevant, _ in cases:
             ranked = []
             for match in search(db, query, k):
                 digest, page = db.execute("SELECT hash, page FROM chunks WHERE ref = ?",
@@ -80,6 +89,6 @@ def evaluate(path: Path, dataset: Path, k: int = 3, *, search=search_index) -> d
     negatives = [row for row in results if not row["relevant"]]
     metrics = dict(hit_at_k=_average(positives, "hit"), recall_at_k=_average(positives, "recall"),
                    mrr_at_k=_average(positives, "rr"), empty_rate=_average(negatives, "empty"))
-    return dict(k=k, chunk_size=size, overlap=overlap, documents=documents,
+    return dict(**metadata,
                 answerable=len(positives), unanswerable=len(negatives),
                 metrics=metrics, cases=results)

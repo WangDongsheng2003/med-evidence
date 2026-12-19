@@ -126,11 +126,15 @@ def documents(path: Path) -> dict:
         return dict(chunk_size=size, overlap=overlap, files=files)
 
 
+class EvidenceNotFound(ValueError):
+    """No matching passage in this snapshot."""
+
+
 def _quote(db, evidence_id):
     row = db.execute("SELECT hash, page, start, end, text FROM chunks WHERE ref = ?",
                      (evidence_id,)).fetchone()
     if row is None:
-        raise ValueError("引用不存在或文档版本已变化，请重新检索")
+        raise EvidenceNotFound("引用不存在或文档版本已变化，请重新检索")
     digest, page, start, end, text = row
     names = db.execute("SELECT name FROM sources WHERE hash = ? ORDER BY name", (digest,))
     return dict(sources=[r[0] for r in names], sha256=digest, evidence_id=evidence_id,
@@ -142,17 +146,22 @@ def show(path: Path, evidence_id: str) -> dict:
         return _quote(db, evidence_id)
 
 
+def _hits(db, text, k, search):
+    hits = []
+    for match in search(db, text, k):
+        quote = _quote(db, match.key)
+        hit = dict(sources=quote["sources"], evidence_id=match.key,
+                   page=quote["page"], snippet=quote["text"][:160], score=match.score)
+        if isinstance(match, FusedMatch):
+            hit.update(bm25_rank=match.bm25_rank, vector_rank=match.vector_rank)
+        if isinstance(match, RerankedMatch):
+            hit.update(rrf_rank=match.rrf_rank, rrf_score=match.rrf_score)
+        hits.append(hit)
+    return hits
+
+
 def query(path: Path, text: str, k: int = 3, *, search=search_index) -> dict:
     started = perf_counter()
-    hits = []
     with _snapshot(path) as db:
-        for match in search(db, text, k):
-            quote = _quote(db, match.key)
-            hit = dict(sources=quote["sources"], evidence_id=match.key,
-                       page=quote["page"], snippet=quote["text"][:160], score=match.score)
-            if isinstance(match, FusedMatch):
-                hit.update(bm25_rank=match.bm25_rank, vector_rank=match.vector_rank)
-            if isinstance(match, RerankedMatch):
-                hit.update(rrf_rank=match.rrf_rank, rrf_score=match.rrf_score)
-            hits.append(hit)
+        hits = _hits(db, text, k, search)
     return dict(hits=hits, query_ms=round((perf_counter() - started) * 1000, 3))

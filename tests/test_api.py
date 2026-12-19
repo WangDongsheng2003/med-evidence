@@ -1,0 +1,162 @@
+import asyncio
+from importlib.util import find_spec
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+import unittest
+from unittest.mock import patch
+
+from med_evidence import library, measurement, qa, sessions
+from med_evidence.__main__ import main
+
+AVAILABLE = all(find_spec(name) for name in ("fastapi", "httpx", "uvicorn", "python_multipart"))
+if AVAILABLE:
+    import httpx
+    from med_evidence.api import create_app
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+QUESTION = "像素间距缺失时保留什么？"
+READ = '{"tool":"read","sources":[1]}'
+ANSWER = '{"tool":"answer","sources":[1]}'
+
+
+@unittest.skipUnless(AVAILABLE, "install the api and test extras")
+class ApiTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.db = root / "index.sqlite3"
+        library.sync(self.db, EXAMPLES)
+        self.worker = self.enterContext(patch("med_evidence.api.TimedChat")).return_value
+        app = create_app(self.db, root / "model.gguf")
+        self.addCleanup(self.worker.close.assert_called_once)
+        await self.enterAsyncContext(app.router.lifespan_context(app))
+        self.client = await self.enterAsyncContext(httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://localhost"))
+        self.form = {"height": 32, "width": 32}
+        self.files = {"mask": ("test.png", (EXAMPLES / "mask.png").read_bytes(), "image/png")}
+
+    async def test_status_schema_docs_and_shutdown(self):
+        self.assertEqual((await self.client.get("/health")).json(),
+                         dict(status="ok", index_present=True, model_present=False))
+        self.assertEqual((await self.client.get("/docs")).status_code, 200)
+        paths = (await self.client.get("/openapi.json")).json()["paths"]
+        self.assertEqual(set(paths), {"/health", "/search", "/evidence/{evidence_id}", "/ask",
+                                      "/agent", "/sessions/{session}/history", "/measure"})
+        self.worker.complete.assert_not_called()
+
+    async def test_search_and_show(self):
+        data = (await self.client.post("/search", json={"question": QUESTION, "k": 1})).json()
+        hit, = data["hits"]
+        ref = hit["evidence_id"]
+        quote = (await self.client.get("/evidence/" + ref)).json()
+        self.assertEqual(quote, library.show(self.db, ref))
+        self.assertEqual(quote["page"], 2)
+        self.assertEqual((await self.client.get("/evidence/unknown")).status_code, 404)
+
+    async def test_validation_rejects_override_and_bad_options(self):
+        for fields in ({"k": True}, {"k": 21}, {"question": " "}, {"session": "../x"},
+                       {"from_turn": 2}, {"allow_pages": [0]}, {"policy": "unknown"},
+                       {"db": "private-path"}, {"llm": "private-path"}, {"max_steps": 23}):
+            r = await self.client.post("/agent", json={"question": QUESTION, **fields})
+            self.assertEqual(r.status_code, 422)
+            self.assertNotIn("private-path", r.text)
+        self.worker.complete.assert_not_called()
+
+    async def test_ask_cites_original_and_handles_model_failures(self):
+        self.worker.side_effect = ['{"sources":[1]}', TimeoutError(), qa.ModelUnavailable("private-path")]
+        for status in (200, 504, 503):
+            r = await self.client.post("/ask", json={"question": QUESTION})
+            self.assertEqual(r.status_code, status)
+            self.assertNotIn("private-path", r.text)
+            if status == 200:
+                self.assertEqual(r.json()["citations"][0]["page"], 2)
+
+    async def test_session_history_and_page_filter(self):
+        self.worker.complete.side_effect = [READ, ANSWER, READ, ANSWER]
+        params = dict(question=QUESTION, session="demo", k=1)
+        blocked = await self.client.post("/agent", json=dict(question=QUESTION, allow_pages=[]))
+        self.assertEqual(blocked.json()["reason"], "page_denied")
+        first = await self.client.post("/agent", json=params)
+        self.assertEqual(first.json()["turn"], 1)
+        follow = await self.client.post("/agent", json=dict(params, question="这种情况下还能输出平方毫米面积吗？"))
+        self.assertEqual(follow.json()["from_turn"], 1)
+        turns = (await self.client.get("/sessions/demo/history?answers=true")).json()["turns"]
+        self.assertEqual(turns[-1]["answer"], follow.json()["answer"])
+        self.assertFalse((await self.client.get("/sessions/other/history")).json()["turns"])
+
+    async def test_session_conflict(self):
+        with patch.object(sessions, "chat", side_effect=sessions.SessionConflict()):
+            r = await self.client.post("/agent", json=dict(question=QUESTION, session="demo"))
+        self.assertEqual(r.status_code, 409)
+
+    async def test_mask_bytes_match_cli(self):
+        for extra, spacing in (({}, None), ({"row_mm": 0.2, "col_mm": 0.5}, [0.2, 0.5])):
+            r = await self.client.post("/measure", files=self.files, data={**self.form, **extra})
+            self.assertEqual(r.json()["measurement"], measurement.measure(EXAMPLES / "mask.png", [32, 32], spacing))
+        self.worker.complete.assert_not_called()
+
+    async def test_mask_failure_keeps_facts(self):
+        self.worker.complete.side_effect = TimeoutError()
+        r = await self.client.post("/measure", files=self.files, data=dict(self.form, explain="true"))
+        self.assertEqual(r.status_code, 504)
+        self.assertEqual(r.json()["measurement"]["foreground_pixels"], 100)
+        self.assertEqual(r.json()["reason"], "model_timeout")
+        self.assertEqual(self.worker.complete.call_count, 2)
+
+    async def test_invalid_upload(self):
+        for extra in ({"row_mm": 1}, {"width": 0}, {"row_mm": -1, "col_mm": 1},
+                      {"row_mm": "nan", "col_mm": 1}):
+            r = await self.client.post("/measure", files=self.files, data={**self.form, **extra})
+            self.assertEqual(r.status_code, 422)
+        r = await self.client.post("/measure", files={"mask": ("x.png", b"invalid")}, data=self.form)
+        self.assertEqual(r.status_code, 422)
+        with patch.object(measurement, "MAX_MASK_BYTES", 10):
+            r = await self.client.post("/measure", files=self.files, data=self.form)
+            self.assertEqual(r.status_code, 413)
+
+    async def test_missing_index_does_not_disable_measurement(self):
+        self.db.rename(self.db.with_suffix(".moved"))
+        r = await self.client.post("/search", json={"question": QUESTION})
+        self.assertEqual(r.status_code, 503)
+        self.assertNotIn(str(self.db), r.text)
+        r = await self.client.post("/measure", files=self.files, data=dict(self.form, explain="true"))
+        self.assertEqual(r.json()["reason"], "missing_index")
+        self.assertEqual(r.json()["measurement"]["foreground_pixels"], 100)
+
+    async def test_unusable_index_preserves_measurement(self):
+        self.db.write_bytes(b"invalid index")
+        r = await self.client.post("/measure", files=self.files, data=dict(self.form, explain="true"))
+        self.assertEqual(r.status_code, 503)
+        self.assertEqual(r.json()["measurement"]["foreground_pixels"], 100)
+        self.assertEqual(r.json()["reason"], "index_unavailable")
+
+    async def test_parallel_model_calls_rejected_search_still_available(self):
+        entered, release = Event(), Event()
+
+        def slow_answer(messages):
+            entered.set()
+            self.assertTrue(release.wait(10))
+            return '{"sources":[1]}'
+
+        self.worker.side_effect = slow_answer
+        params = dict(question=QUESTION)
+        first = asyncio.create_task(self.client.post("/ask", json=params))
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait, 5))
+            second = await self.client.post("/agent", json=params)
+            self.assertEqual(second.status_code, 429)
+            self.assertEqual(second.headers["Retry-After"], "1")
+            busy = await self.client.post("/measure", files=self.files, data=dict(self.form, explain="true"))
+            self.assertEqual(busy.status_code, 429)
+            self.assertEqual(busy.json()["measurement"]["foreground_pixels"], 100)
+            self.assertEqual((await self.client.post("/search", json=params)).status_code, 200)
+        finally:
+            release.set()
+            self.assertEqual((await first).status_code, 200)
+        self.worker.complete.assert_not_called()
+
+    async def test_serve_binds_loopback(self):
+        with patch("sys.argv", ["med_evidence", "serve", "--port", "8123"]), patch("uvicorn.run") as run:
+            main()
+        self.assertEqual(run.call_args.kwargs["host"], "127.0.0.1")
+        self.assertEqual(run.call_args.kwargs["port"], 8123)

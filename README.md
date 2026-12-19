@@ -1,6 +1,77 @@
-# MedEvidence
+# MedEvidence · 影像测量与手册溯源工作台
 
-本地检索影像研究手册，按页核对引用。输入中英文关键词后，命令行返回候选片段、物理页码和证据 ID。通过 ID 可以查看原文与页内字符位置。
+**同一张掩膜有 100 个前景像素，为什么有时能显示 25 mm²，有时只能显示像素数？**
+
+MedEvidence 在本机统计二值掩膜的前景像素，核对源图像尺寸与像素间距，再从手册中查找对应规则。用户可以打开引用，核对页码、原文和页内位置。测量值由程序计算，模型只参与证据选择。即使没有合适的引用，也能查看已完成的测量。
+
+[启动工作台](#用-docker-运行工作台) · [复现实验与失败案例](docs/evaluation.md) · [不使用模型的命令行体验](#快速体验) · [示例手册](examples/manual.pdf)
+
+![工作台中预览 256×256 合成掩膜，核对间距并显示面积](docs/workbench.png)
+
+### 用同一张图验证三种结果
+
+首页默认示例为 256 × 256。要复现下表，请上传仓库中的 [32 × 32 测试掩膜](examples/mask.png)，每次更改参数后点击「开始测量」。模型版可点击「查阅手册依据」，轻量版可在「知识检索」中直接搜索对应规则。
+
+| 源图像高 × 宽 | 行、列间距 | 预期结果 | 可核对的规则 |
+| --- | --- | --- | --- |
+| 32 × 32 | 都留空 | 100 像素，面积未知 | 第 2 页，缺少像素间距 |
+| 32 × 32 | 各 0.5 mm | 100 × 0.5 × 0.5 = 25 mm² | 第 1 页，面积换算公式 |
+| 64 × 64 | 各 0.5 mm | 保留 100 像素，暂停换算 | 第 3 页，尺寸不匹配 |
+
+<details>
+<summary>查看第 2 页的实际回读结果</summary>
+
+![按证据编号查看像素间距缺失规则的原文和字符位置](docs/evidence.png)
+
+</details>
+
+### 代码导览
+
+| 问题 | 实现 |
+| --- | --- |
+| 哪些值可以计算？ | [测量与规则核对](med_evidence/measurement.py) 校验掩膜和几何参数，分别返回工具事实与手册依据 |
+| 如何追溯到 PDF？ | [逐页切分](med_evidence/manual.py) 保留页内偏移，[增量索引](med_evidence/library.py) 按内容摘要复用文件 |
+| 如何处理术语改写和跨页问题？ | [检索融合与重排](med_evidence/hybrid.py) 合并词法与向量候选，[规划](med_evidence/planning.py) 支持有限的双问题拆分 |
+| 模型能访问什么？ | [只读 Agent](med_evidence/agent.py) 约束可选编号、工具和步数，[独立推理进程](med_evidence/timed_chat.py) 处理超时 |
+| 如何从页面跟踪一次请求？ | 从 [React 请求封装](web/src/client.js) 进入 [FastAPI 路由](med_evidence/api.py)，用 [浏览器测试](web/tests/browser.mjs) 重放完整操作 |
+
+**使用边界**　示例为合成数据。系统接收已生成的二维掩膜，未实现自动分割、图像配准或临床诊断。当前为本机单用户演示。
+
+## 用 Docker 运行工作台
+
+在仓库根目录使用 Docker Compose 和 Linux 容器。首次构建需要联网获取基础镜像及依赖，无需在宿主机安装 Python 或 Node.js。请选择一种配置启动，两种配置共用端口和数据卷。
+
+**轻量版** 包含 React 页面、FastAPI、示例手册、关键词检索、证据回读和二维掩膜测量。未挂载模型时，依赖推理的问答不可用，测量仍可单独使用。
+
+```powershell
+docker compose up -d --build --wait
+docker compose ps
+```
+
+**本地模型版** 额外安装 CPU 推理依赖。先自行准备兼容的 GGUF 指令模型，放在 `local/generator/model.gguf`。以下命令只读挂载这一个文件，不复制权重到镜像。文件不存在时挂载失败，先检查文件名和位置。两种配置均使用 BM25，向量检索与重排可按后文的本地命令运行。
+
+```powershell
+docker compose -f compose.yaml -f compose.model.yaml up -d --build --wait
+```
+
+浏览器打开 `http://127.0.0.1:8023/`。端口被占用时先在 PowerShell 设置 `$env:MED_PORT = "8024"`，再执行启动命令并改用对应地址。服务仅发布到本机回环地址。单用户演示没有登录校验，请仅使用合成数据。
+
+| 位置 | 用途 |
+| --- | --- |
+| `/app` | 只读应用、编译后的页面和自编示例手册。Node.js 只用于构建 |
+| `/data` | 命名卷 `demo-data`，保存示例索引及会话数据库。启动时以 60 字符、重叠 10 字符增量同步内置手册 |
+| `/models/model.gguf` | 模型版只读绑定挂载。宿主机模型由使用者管理 |
+| `/tmp` | 96 MiB 临时空间，容器停止后内容丢弃 |
+
+查看状态可用 `docker compose ps` 和 `docker compose logs --tail 50 workbench`。健康检查验证服务响应与索引文件存在性。首次问答时才加载模型。容器使用独立的索引和会话，不会读取本机已有的 SQLite 文件。正常停止使用 `docker compose down`，保留命名卷。重启时使用对应版本的启动命令，镜像未改动可省略 `--build`。不要加 `-v`，该选项会删除卷内会话。
+
+**可选验证**。在装有 `.[test]` 的 Python 环境中执行以下命令，验证轻量版接口，再替换容器并回读指定会话。模型版使用相同流程，每条 Python 命令加 `--model`，每条 Compose 命令都带上两个配置文件。
+
+```powershell
+python deploy/check.py --session demo-check
+docker compose up -d --no-build --force-recreate --wait
+python deploy/check.py --session demo-check --resume
+```
 
 ## 快速体验
 
@@ -129,6 +200,250 @@ python -m med_evidence evaluate examples/evaluation.json @options --rerank-dir l
 启用 `--rerank-dir` 后，每个融合候选的完整片段都会和问题一起送入模型，逐条重新打分。同分时保留原 RRF 顺序，随后才执行可选的同页去重和前 K 条截取。每路最多取 N 条时，最多需要对 2N 个问题与片段对执行推理。未被任何一路召回的片段不会参与重排序。
 
 结果中的 `score` 是重排序模型的原始分数，可以为负值。`rrf_rank` 和 `rrf_score` 记录融合阶段的名次与分数。`--min-score` 仍只过滤向量候选。重排序不会自动拒绝无答案问题。移除 `--rerank-dir` 即可复用原有 RRF 排序，切换重排序模型无需重新生成文档向量。
+
+## 使用本地模型做抽取式问答
+
+先用 `--preview` 检查问题和证据。这个步骤无需生成模型。已有索引时可直接运行第二条命令。
+
+```powershell
+python -m med_evidence sync examples --db local/qa.sqlite3
+python -m med_evidence ask "像素间距缺失时保留什么" --db local/qa.sqlite3 --preview
+```
+
+要生成回答，请准备可信的 GGUF 指令模型，需内置兼容的对话模板并支持中文。将文件放在 `local/generator/model.gguf`，也可用 `--llm` 指定路径。安装可选依赖时，若当前平台没有预编译包，需要本地 C++ 编译环境。
+
+```powershell
+python -m pip install ".[qa]"
+$result = python -m med_evidence ask "像素间距缺失时保留什么" --db local/qa.sqlite3 | ConvertFrom-Json
+$result.answer
+foreach ($citation in $result.citations) {
+    python -m med_evidence show $citation.evidence_id --db local/qa.sqlite3
+}
+```
+
+在同一份索引上，`ask` 可复用 `query` 的检索参数。默认使用 BM25。已准备好前两节的向量索引和模型时，可以尝试：
+
+```powershell
+python -m med_evidence ask "哪些异常情况会导致不能换算面积" --db local/vectors.sqlite3 --model-dir local/encoder --hybrid --min-score 0.5 --rerank-dir local/reranker -k 3
+```
+
+- 从前 K 条结果取完整片段，按证据 ID 去重。超出剩余预算的片段整段跳过。`--context-chars` 默认 1600，只计算原文字符数。模型的 4096 个 token 窗口还需容纳问题、模板和输出，超长时可调低预算。
+- 模型只生成选中片段的编号数组。程序校验编号后拼接原文作为回答，展示时合并连续空白。`citations` 保留原始文本、文件名、页码、证据 ID 和本轮编号。回答中的方括号编号对应本轮片段，页码请看 `page`。
+- 每个入选片段需与问题至少共享一个检索词。全部引用合计至少覆盖两个不同的查询词，只有一个查询词时要求匹配该词。中文按相邻双字切词。这条保守规则可能误拒同义改写，也可能放过包含多个相同词的无关片段。
+- `answered` 表示返回了带引用的原文摘录。`abstained` 表示拒答，`reason` 区分零命中、预算不足、模型未选中资料、格式错误、无效引用和词语匹配不足。模型加载失败或输出被截断会报错。
+- 引用可回读只能证明片段的来源。切分时可能丢失上下文，模型也可能选择多余或不完整的片段。请对照原文核查适用条件。示例仅演示软件行为。
+
+## 评估问答与拒答
+
+使用前一节的本地指令模型和已同步的索引。以下命令采用默认 BM25。向量库建好后可以切换到混合检索和重排序。
+
+```powershell
+python -m med_evidence evaluate-qa examples/evaluation.json --db local/qa.sqlite3
+python -m med_evidence evaluate-qa examples/qa_challenge.json --db local/qa.sqlite3 --details
+```
+
+在已完成向量编码的索引上比较三种策略，再用指定策略检查一条回答。
+
+```powershell
+$options = @("--db", "local/vectors.sqlite3", "--model-dir", "local/encoder", "--hybrid", "--min-score", "0.5", "--rerank-dir", "local/reranker")
+python -m med_evidence evaluate-qa examples/evaluation.json @options --details
+python -m med_evidence ask "蒙版与原片长宽不符该怎么办" @options --policy aliases
+```
+
+每题只检索一次。所有题的证据在同一索引快照内读取，释放读事务后，针对有上下文的每道题生成一次编号。三种策略共用这些编号。标注页和短语仅用于计分。
+
+| `ask --policy` | 引用匹配规则 |
+| --- | --- |
+| `strict`（默认） | 保留原有的双词匹配规则，只有一个查询词时匹配该词 |
+| `relaxed` | 至少匹配一个词，可能误答只含相同关键词的问题 |
+| `aliases` | 将少量影像术语归一后应用原有规则，如“蒙版”和“掩膜”。仅影响引用筛选，不改检索排名 |
+
+题集沿用检索评测的文档指纹、问题和标注页。有答案题可添加 `phrases` 字符串数组，每条关键短语必须完整出现在某一个引用片段中。匹配区分大小写，连续空白折叠为一个空格。无答案题填写空的 `relevant` 对象，省略短语。
+
+| 指标 | 计算方法 |
+| --- | --- |
+| `full_coverage_rate` | 有答案题中，引用覆盖全部标注页的比例，允许多引 |
+| `exact_pages_rate` | 有答案题中，去重后的文档与页码集合和标注完全一致的比例 |
+| `all_phrases_rate` | 有短语标注的题中，所有要求的短语都出现在引用里的比例 |
+| `refusal_rate` | 无答案题中，零命中、模型未选择证据或词语匹配不足而拒答的比例 |
+
+以上指标没有对应样本时返回 `null`。有答案题的误拒计入分母。无答案却返回摘录计为 `false_answers`。无效模型输出、越界引用和预算不足单列为 `errors`，不计为正确拒答。模型运行异常会中止评测。`--details` 返回每题的证据 ID、缺失短语和拒答原因。
+
+两套题都基于同一份三页合成手册。补充题包含“编辑像素间距”等与手册用词接近、但手册没有回答的问题。页码或短语命中均不能证明回答在语义上正确。
+
+## 跟踪本地 Agent 的工具调用
+
+使用问答章节准备好的本地指令模型和索引。先用一个问题观察候选编号、回读过程与实际引用。
+
+```powershell
+python -m med_evidence agent "像素间距缺失时保留什么" --db local/qa.sqlite3 -k 1
+python -m med_evidence agent "费用报销流程" --db local/qa.sqlite3
+```
+
+如已按上一节配置混合检索的 `$options`，可以试试限制每次回读数量，以及限制整个任务的步数。
+
+```powershell
+python -m med_evidence agent "哪些异常情况会导致不能换算面积" @options --read-batch 2
+python -m med_evidence agent "像素间距缺失时保留什么" @options --max-steps 1
+```
+
+`agent` 使用受限的只读工具。程序固定执行首次检索，随后让本地模型根据候选摘要和已读原文生成 JSON 工具请求。每轮按当前状态约束可选工具和编号，再由程序独立检查请求。模型无法指定数据库路径或执行任意命令。
+
+| `trace` 中的步骤 | 允许的动作 |
+| --- | --- |
+| `search` | 默认按问题检索一次，给去重后的候选分配本轮编号。无候选时直接停止 |
+| `read` | 按未读编号回读完整原文。超预算的片段整段跳过，编号不再使用 |
+| `answer` | 只能引用已读编号，沿用问答的用词匹配校验。查看 `sources` 和 `accepted` 可比较模型选择和实际保留的编号 |
+| `abstain` | 模型主动放弃回答 |
+| `rejected` | 拦截格式错误、未知工具或当前不可用的调用 |
+
+例如 `{"tool":"read","sources":[2]}` 表示回读本轮第 2 个候选。该编号在后续轮次保持不变。核对页码和内容时使用 `citations` 中的 `page` 与 `evidence_id`，可以通过 `show` 再次查证。
+
+- `--max-steps` 默认 5，包含首次检索和最终回答。步数用尽会返回 `step_limit`。一次成功回答至少需要 3 步。`--read-batch` 默认每步最多回读 3 段。
+- `--context-chars` 默认 1600，限制累计读入的原文字符数。模型还会看到问题、工具清单以及每个未读候选最多 80 字符的摘要。模型调用期间不持有数据库读事务。回读时找不到原证据或发现来源变化会报错，请重新检索。
+- 与 `ask` 相同，默认使用 `strict`，可用 `--policy aliases` 切换术语归一。模型可能一次选中全部候选，也可能提前停止。工具调用通过校验仅说明操作和引用符合约束，仍需核对内容。
+- `steps` 统计记录条数，包括拦截和停止动作。模型运行异常会中止命令。工具只读取索引。
+
+## 推理时限、重试和回读范围
+
+`agent` 和 `measure --explain` 均支持下面的参数。使用上文准备的本地索引和指令模型即可运行。
+
+```powershell
+python -m med_evidence agent "像素间距缺失时保留什么" --db local/qa.sqlite3 --model-timeout 60 --retries 1 --allow-page 2
+python -m med_evidence measure examples/mask.png --shape 32 32 --explain --db local/qa.sqlite3 --model-timeout 60 --allow-page 1 --allow-page 3
+```
+
+第一个示例只允许模型看到第 2 页的候选。第二个示例排除了说明间距缺失的第 2 页，仍能得到前景像素数，但无法引用该规则。
+
+- `--model-timeout` 单位为秒，须大于 0 且不超过 600。默认在当前进程推理，不设置时限。启用后每次生成单独计时，首次包含进程启动与加载权重。健康的子进程在本轮复用，超时后终止并回收。检索、重排、进程清理与等待重试的时间另计。
+- `--retries` 默认为 0，整轮最多 2 次。仅推理超时或连接中断可重试，分别等待 100、200 毫秒。失败尝试占用步骤，剩余步骤不足以回读并提交时停止。已完成的检索、测量和回读不会重跑。模型加载失败、输出不完整、无效工具和越界编号均不重试。
+- `--allow-page` 可重复指定，省略时不限制页码。对每份文档使用相同的物理页码集合。在本地检索和重排得到前 k 条后过滤，再给模型分配候选编号，过滤后不补齐。回读原文时再次核对页码。此选项只控制当前 Agent 可见的片段，不能替代用户身份校验、索引隔离或其他命令的访问控制。
+
+查看 JSON 中的 `status`、`reason` 和 `trace`。例如 `abstained / page_denied` 表示候选全部被过滤，`failed / model_timeout` 表示推理超时且无法继续。推理失败时不写入对话历史，不编造引用，已完成的测量结果仍保留。每次推理异常在轨迹中占一条 `model` 记录，`retry` 表示是否继续尝试。
+
+## 可选的任务分解和检索词改写
+
+给 `agent` 加上 `--plan`，在同一索引快照中先查原问题，再按规则决定要不要补查。以下例子使用问答章节的索引和本地指令模型。第一条使用关键词检索，第二条复用前面的混合检索参数。
+
+```powershell
+python -m med_evidence agent "蒙版与原片长宽不符该怎么办" --db local/qa.sqlite3 --plan --policy aliases
+python -m med_evidence agent "像素间距缺失时保留什么？掩膜尺寸不一致怎么办？" @options -k 2 --plan --policy aliases
+```
+
+1. **拆分双问题**。识别问号、分号、带疑问词的并列问句和部分“或……分别怎么办”句式。恰好能拆成两问时，按术语表归一后分别检索。引用中若缺少某一问的特有词匹配，返回 `partial_evidence`，在 `missing_parts` 中标出子问题序号。
+2. **单问题补查**。没有候选，或候选摘要合计匹配不到两个不同查询词时，尝试替换已知术语，例如“蒙版”改为“掩膜”。只有一个查询词时匹配该词即可。改写后与原问题相同就不重复查。
+3. **合并证据**。先取各补查结果的第一名，再取原查询第一名，之后依次轮流取下一名。按证据 ID 去重，开启 `--one-per-page` 时再按文档和页码去重。最终候选总数不超过 `-k`。模型看到的仍是原问题。`--policy aliases` 单独控制引用校验时的术语归一，默认严格匹配可能过滤掉同义词证据。
+4. **控制开销**。每次检索占一步。单问题最多查两次，双问题最多查三次。补查前预留一次回读和一次提交的步数，预算不足时跳过整组补查。需要分批读多次时可增大 `--max-steps`。
+
+启用后，`trace` 会包含原问题和实际检索文本，分享前注意脱敏。最后一条检索记录中的 `candidates` 列出合并结果，每个候选的 `via` 表示命中它的检索步骤序号。规则只检查文字重合，无法保证两问都得到完整解释。补查也可能挤掉原本相关的片段，适合结合实际题集做对照。
+
+## 本地多轮对话
+
+使用问答章节的本地模型和索引。给 `agent` 指定会话名后可以跨进程追问。下面的第一条命令记录当前轮次，便于重复演示时回到同一问题。
+
+```powershell
+$chat = @("--db", "local/qa.sqlite3", "--session", "demo")
+$first = python -m med_evidence agent "像素间距缺失时保留什么？" @chat | ConvertFrom-Json
+$first.answer
+python -m med_evidence agent "这种情况下还能输出平方毫米面积吗？" @chat
+python -m med_evidence agent "掩膜尺寸不一致时怎么办？" @chat --standalone
+python -m med_evidence agent "还需要核对什么？" @chat --from-turn $first.turn
+python -m med_evidence history demo --db local/qa.sqlite3 --limit 4 --answers
+```
+
+- 默认不保存历史。开启会话后，按索引文件和会话名分开保存最近 20 轮。会话名区分大小写，允许 1 到 64 个文字、数字、短横线或下划线。会话名仅用于本机区分对话，不提供身份认证或用户访问控制。
+- 以“这种情况下”“这时”“那还”等开头时，程序尝试沿用紧邻上一轮成功回答的主题。其他问句默认独立处理。`--from-turn` 可指定保留范围内的某一轮，`--standalone` 可强制换题。遇到历史缺失、上一轮拒答、双问题指代不清或超出预算时，返回 `clarify`，不调用模型、不新增轮次。
+- `from_turn` 记录本次参考的轮次，`effective_question` 展示实际提交给 Agent 的问题。条件句优先保留开头的条件，其他情况沿用原提问。连续追问只继承这个主题。历史主题默认不超过 160 个字符，可用 `--memory-chars` 调整，合并后最多 400 个字符。原文预算仍由 `--context-chars` 控制。
+- 追问每次重新检索。引用还须同时匹配历史主题和新问题的用词。若主题含“缺失”“缺少”“未提供”等字样，片段也要提及缺失条件，避免把普通换算公式当作缺少参数时的依据。无可用片段时返回 `weak_follow_up`。这是文字规则，可能漏掉同义表达或跨段证据，也不能保证缺失的是同一字段。
+- 会话数据在索引旁的 `<索引文件名>.sessions.sqlite3` 中明文存储，包含用户问题、主题、状态和引用编号。请使用合成或已脱敏的资料。回答正文通过 `history --answers` 从索引回读。文档清单、内容摘要或切分设置变化后，旧版本的记录不参与当前对话。同一会话并发写入时，过期的请求会收到冲突提示。
+
+## 二维掩膜测量与规则核对
+
+安装 `.[pdf]` 后可直接测量，无需模型或索引。示例是 32×32 的合成灰度 PNG，中央 10×10 个像素为白色。只接受 8 位、单帧、无透明度、像素值为 0 或 255 的掩膜，白色为前景。单文件上限 16 MiB，每边最多 16384 像素，像素总数不超过 16777216。
+
+```powershell
+python -m med_evidence measure examples/mask.png --shape 32 32
+python -m med_evidence measure examples/mask.png --shape 32 32 --spacing 0.5 0.5
+python -m med_evidence measure examples/mask.png --shape 64 64 --spacing 0.5 0.5
+```
+
+`--shape` 填源图像的高、宽，`--spacing` 填行、列间距，单位为毫米。程序不从 PNG 的打印分辨率推算物理间距。三个命令都返回 100 个前景像素，只有第二条可以换算面积，得到 100 × 0.5 × 0.5 = 25 mm²。尺寸不符时优先报告尺寸问题。缺少间距、间距无效或尺寸不符时 `area_mm2` 为 `null`。已知间距且尺寸匹配的空掩膜面积为 0。
+
+完成本地问答模型配置后可用 `--explain` 查找依据。请使用单独的示例索引，避免替换现有资料。
+
+```powershell
+python -m med_evidence sync examples --db local/demo.sqlite3 --chunk-size 60 --overlap 10
+python -m med_evidence measure examples/mask.png --shape 32 32 --explain --db local/demo.sqlite3
+```
+
+一次本地测量后，程序按测量状态生成规则问题，复用 Agent 的检索、回读和引用检查，最多再执行 5 步。模型接收问题和手册片段，不接收掩膜文件或路径。可选的模型、检索及索引参数只在 `--explain` 下生效。
+
+- `measurement` 保存像素数、面积、输入摘要及原因。可用 SHA-256 核对原始掩膜文件。
+- `answer` 只摘录与当前情况对应的规则。方括号中的编号对应 `citations[].id`，物理页码看 `page`。可用同一索引的 `show` 命令回读 `evidence_id`。
+- `status` 描述手册依据是否充分。缺少索引、没有命中或没有匹配规则时，返回 `abstained` 和空引用，保留测量结果。当前按示例手册的完整规则句核对，改写措辞或跨片段的规则可能被拒绝。
+
+本功能仅演示合成二维掩膜的计数与单位换算，不执行分割，也不验证图像配准或元数据来源，不用于临床判断。
+
+## React 工作台
+
+在仓库根目录使用 Python 3.11 和 Node.js 24。首次安装并构建页面，然后启动本机服务。
+
+```powershell
+python -m pip install ".[api]"
+npm.cmd --prefix web ci
+npm.cmd --prefix web run build
+python -m med_evidence sync examples --db local/workbench.sqlite3 --chunk-size 60 --overlap 10
+python -m med_evidence serve --db local/workbench.sqlite3
+```
+
+打开 `http://127.0.0.1:8000/`。工作台由 FastAPI 直接提供，页面、图标和请求均使用本机服务。以后只需重新启动服务。未构建页面时仍可使用 API。修改前端后需要重新构建。开发时也可运行 `npm.cmd --prefix web run dev`，开发服务器将接口请求转发到本机 8000 端口。
+
+| 页面 | 可尝试的操作 |
+| --- | --- |
+| 影像测量 | 查看默认合成掩膜，拖动、缩放或切换网格。上传自己的合成灰度 PNG 后核对源尺寸，重新填写行列间距，再点击「开始测量」 |
+| 智能问答 | 在单次问答与多轮 Agent 之间切换。输入会话名并点击「载入会话」恢复记录，点击回答下方的编号查看原文 |
+| 知识检索 | 选择候选数量，输入关键词，查看原始片段、页码和页内偏移 |
+
+首页示例由 `node web/make-sample.mjs` 生成，256 × 256 像素，前景 15,292 像素。示例间距为 0.5 × 0.5 mm，面积为 3,823 mm²。青色和网格只用于预览，服务端读取原始掩膜。前景占比按前景像素数除以掩膜总像素数计算。修改参数后需要重新测量。「查阅手册依据」会传入同一文件与参数并设置 `explain=true`。
+
+检索和基础测量无需生成模型。问答和手册解释需按上文配置 `.[qa]` 与本地模型。浏览器会话存储仅保留最近使用的会话名，问题与引用记录由本机服务管理。加载历史时可回读原文，不恢复旧的工具调用轨迹。
+
+运行 `npm.cmd --prefix web test` 检查输入、引用和错误处理。端到端测试需要本机 Chrome、已配置的指令模型和上述示例服务。运行 `npm.cmd --prefix web run test:browser`，会新建一个测试会话，请使用独立的练习索引。可用环境变量 `WORKBENCH_URL` 指定本机地址，或设置 `BROWSER_CHANNEL=msedge` 使用 Edge。
+
+## 本地 FastAPI 服务
+
+在仓库根目录用单独的示例索引启动服务。默认仅监听本机回环地址，按 Ctrl+C 停止。
+
+```powershell
+python -m pip install ".[api]"
+python -m med_evidence sync examples --db local/demo-api.sqlite3 --chunk-size 60 --overlap 10
+python -m med_evidence serve --db local/demo-api.sqlite3 --port 8000
+```
+
+用浏览器打开 `http://127.0.0.1:8000/docs`。交互文档的前端资源默认从外部加载。也可直接请求接口，模型推理和索引检索都在本机完成。在另一个 PowerShell 窗口运行下面的例子。
+
+```powershell
+$base = "http://127.0.0.1:8000"
+$body = @{ question = "像素间距缺失时保留什么？"; k = 1 } | ConvertTo-Json
+$result = Invoke-RestMethod -Method Post -Uri "$base/search" -ContentType "application/json; charset=utf-8" -Body ([Text.Encoding]::UTF8.GetBytes($body))
+Invoke-RestMethod -Uri "$base/evidence/$($result.hits[0].evidence_id)"
+```
+
+| 请求 | 输入和用途 |
+| --- | --- |
+| GET `/health` | 检查进程是否响应及索引、权重文件是否存在，不加载模型 |
+| POST `/search` | JSON 字段 `question` 和可选的 `k`，返回候选片段 |
+| GET `/evidence/{evidence_id}` | 回读原文、物理页码和字符偏移 |
+| POST `/ask` | 一次抽取式问答，返回引用或拒答原因 |
+| POST `/agent` | 支持 `plan`、`allow_pages`、`max_steps` 和可选的 `session`。使用同一会话名追问，可用 `from_turn` 指定轮次 |
+| GET `/sessions/{session}/history?answers=true` | 回读当前索引版本的历史答案 |
+| POST `/measure` | 表单上传 `mask` 文件，填写 `height`、`width`，可成对提供 `row_mm`、`col_mm`，设 `explain=true` 查询依据 |
+
+检索、回读和单独测量不需要指令模型。问答、Agent 和测量解释使用上文的 `.[qa]` 环境及本地权重。路径只由启动参数指定。可沿用检索命令的 `--model-dir`、`--hybrid` 和 `--rerank-dir`，请先为对应索引生成向量。服务默认单次推理限时 60 秒，Agent 整轮最多重试 1 次，可用 `--model-timeout` 和 `--retries` 调整。
+
+服务复用一个推理进程。模型忙时返回 429，响应头 `Retry-After` 标明建议等待秒数。其他常见状态有 404 引用不存在、409 会话冲突、413 掩膜过大、422 参数错误、503 模型或索引不可用、504 推理超时。证据不足时返回 200 和 `status=abstained`。测量解释失败时先检查响应中的 `measurement`。
+
+本地单用户实验未配置登录或多用户隔离。会话名用于查找记录，不能证明身份。请仅用合成资料，避免对外开放服务。安装 `.[api,test]` 可运行含 HTTP 接口测试的完整测试集。
 
 ## 检索与回读
 

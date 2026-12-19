@@ -1,0 +1,27 @@
+name: med-evidence
+services:
+  workbench:
+    image: med-evidence-workbench:lite
+    pull_policy: never
+    build:
+      context: .
+    ports:
+      - "127.0.0.1:${MED_PORT:-8023}:8000"
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp:size=96m,mode=1777
+    volumes:
+      - demo-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json, urllib.request as u; r=json.load(u.urlopen('http://127.0.0.1:8000/health', timeout=3)); assert r['index_present'] and r['status']=='ok'"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 4
+
+volumes:
+  demo-data:

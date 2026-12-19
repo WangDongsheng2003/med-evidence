@@ -1,0 +1,48 @@
+export async function request(path, body) {
+  const options =
+    body instanceof FormData
+      ? { method: 'POST', body }
+      : body
+        ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+        : {}
+  const response = await fetch(path, options).catch(() => {
+    throw new Error('无法连接本地服务，请检查服务是否正在运行。')
+  })
+  const data = await response.json().catch(() => null)
+  if (!response.ok && !data?.measurement) {
+    const message = typeof data?.detail === 'string' ? data.detail : data?.answer
+    throw new Error(
+      message ||
+        (response.status === 422 ? '请检查输入格式和取值范围。' : '请求失败 · HTTP ' + response.status),
+    )
+  }
+  return data
+}
+
+export function inputError({ height, width, row_mm, col_mm }) {
+  if ([height, width].some((x) => !Number.isSafeInteger(Number(x)) || Number(x) <= 0))
+    return '源图像的高和宽必须是正整数。'
+  if (!row_mm && !col_mm) return ''
+  if (!row_mm || !col_mm) return '请同时填写行、列间距，或将两项都留空。'
+  if ([row_mm, col_mm].some((x) => !Number.isFinite(Number(x)) || Number(x) <= 0))
+    return '像素间距必须是正数。'
+  return ''
+}
+
+export function measurementForm(file, fields, explain) {
+  const form = new FormData()
+  form.set('mask', file)
+  for (const [key, value] of Object.entries(fields)) if (value !== '') form.set(key, value)
+  form.set('explain', String(explain))
+  return form
+}
+
+export function historyTurn(turn) {
+  return {
+    ...turn,
+    citations: turn.evidence_ids.map((evidence_id, i) => ({
+      evidence_id,
+      id: turn.citation_ids[i],
+    })),
+  }
+}

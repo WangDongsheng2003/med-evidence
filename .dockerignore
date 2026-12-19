@@ -1,0 +1,14 @@
+**
+!Dockerfile
+!pyproject.toml
+!med_evidence/*.py
+!web/package.json
+!web/package-lock.json
+!web/index.html
+!web/vite.config.js
+!web/public/sample-mask.png
+!web/src/*.js
+!web/src/*.jsx
+!web/src/*.css
+!examples/manual.pdf
+!deploy/start.py

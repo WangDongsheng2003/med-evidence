@@ -1,0 +1,128 @@
+import { useEffect, useRef, useState } from 'react'
+import { BookOpenText, X, ArrowUpRight, LoaderCircle, AlertCircle } from 'lucide-react'
+import { request } from './client'
+
+export function Modal({ title, close, children }) {
+  const ref = useRef()
+  useEffect(() => {
+    const d = ref.current
+    d.showModal()
+    return () => d.close()
+  }, [])
+  return (
+    <dialog
+      ref={ref}
+      onCancel={close}
+      onClick={(e) => {
+        if (e.target === ref.current) close()
+      }}
+      aria-label={title}
+    >
+      <div className="modalBody">
+        <div className="row">
+          <h2>{title}</h2>
+          <button onClick={close} aria-label="关闭">
+            <X />
+          </button>
+        </div>
+        {children}
+      </div>
+    </dialog>
+  )
+}
+
+export function Notice({ text }) {
+  return (
+    text && (
+      <div role="alert" className="notice">
+        <AlertCircle />
+        {text}
+      </div>
+    )
+  )
+}
+
+export function Busy({ text = '正在处理' }) {
+  return (
+    <span className="busy" role="status">
+      <LoaderCircle className="spin" />
+      {text}…
+    </span>
+  )
+}
+
+export function Evidence({ id, close }) {
+  const [quote, setQuote] = useState(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    request('/evidence/' + encodeURIComponent(id))
+      .then((value) => {
+        if (active) setQuote(value)
+      })
+      .catch((e) => {
+        if (active) setError(e.message)
+      })
+    return () => {
+      active = false
+    }
+  }, [id])
+  return (
+    <Modal title="原文核对" close={close}>
+      {quote ? (
+        <>
+          <p className="source">
+            <BookOpenText />
+            {quote.sources.join(' · ')} · 第 {quote.page} 页
+          </p>
+          <blockquote>{quote.text}</blockquote>
+          <p className="small">
+            页内字符范围 [{quote.start}, {quote.end})
+          </p>
+          <code>{id}</code>
+        </>
+      ) : error ? (
+        <Notice text={error} />
+      ) : (
+        <Busy text="正在回读" />
+      )}
+    </Modal>
+  )
+}
+
+const steps = {
+  measure: '测量',
+  search: '检索',
+  read: '回读',
+  answer: '回答',
+  model: '模型异常',
+  rejected: '拦截',
+  abstain: '拒答',
+}
+
+export function Answer({ data, open }) {
+  return (
+    <>
+      {data.trace?.length > 0 && (
+        <div className="trace">
+          {data.trace.map((step, i) => (
+            <span key={i}>
+              {steps[step.tool] || step.tool}
+              {step.retry && ' · 重试'}
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="answer">{data.answer}</div>
+      <div className="links">
+        {data.citations?.map((c) => (
+          <button className="link" key={c.id} onClick={() => open(c.evidence_id)}>
+            <BookOpenText />[{c.id}] {c.sources?.join(' · ') || '查看原文'}
+            {c.page && ' · 第 ' + c.page + ' 页'}
+            <ArrowUpRight />
+          </button>
+        ))}
+      </div>
+    </>
+  )
+}

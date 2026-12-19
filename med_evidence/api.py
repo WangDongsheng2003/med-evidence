@@ -1,0 +1,184 @@
+"""Loopback HTTP interface for one local index and a single inference worker."""
+from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
+import sqlite3
+from threading import Lock
+from typing import Annotated, Literal
+
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from . import agent, library, measurement, qa, sessions
+from .index import search_index
+from .timed_chat import TimedChat
+
+SessionName = Annotated[str, Field(pattern=r"^[\w-]{1,64}$")]
+Page = Annotated[int, Field(ge=1)]
+
+
+class SearchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    question: str = Field(min_length=1, max_length=400, examples=["像素间距缺失时保留什么？"])
+    k: int = Field(default=3, ge=1, le=20)
+
+
+class AskRequest(SearchRequest):
+    policy: Literal["strict", "relaxed", "aliases"] = "strict"
+    context_chars: int = Field(default=1600, ge=1, le=4096)
+
+
+class AgentRequest(AskRequest):
+    model_config = ConfigDict(json_schema_extra={"examples": [
+        {"question": "像素间距缺失时保留什么？", "session": "demo", "k": 3}
+    ]})
+    plan: bool = False
+    max_steps: int = Field(default=5, ge=1, le=22)
+    read_batch: int = Field(default=3, ge=1, le=20)
+    allow_pages: list[Page] | None = Field(default=None, max_length=500)
+    session: SessionName | None = None
+    from_turn: int | None = Field(default=None, ge=1)
+    standalone: bool = False
+
+    @model_validator(mode="after")
+    def check_session(self):
+        if (self.from_turn is not None or self.standalone) and not self.session:
+            raise ValueError("追问参数需要会话名")
+        if self.from_turn is not None and self.standalone:
+            raise ValueError("不能同时追问和开启新话题")
+        return self
+
+
+def _result(data):
+    # Keep measurements and traces intact even when inference failed.
+    if data.get("status") == "failed":
+        code = 504 if data["reason"] == "model_timeout" else 503
+        return JSONResponse(data, status_code=code)
+    return data
+
+
+def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=1):
+    worker = TimedChat(llm, timeout)
+    generation = Lock()
+    decoding = Lock()
+
+    @asynccontextmanager
+    async def lifespan(app):
+        try:
+            yield
+        finally:
+            worker.close()
+
+    app = FastAPI(title="MedEvidence", version="0.1.0", lifespan=lifespan, redoc_url=None,
+                  description="本地合成示例。先试检索，再按 evidence_id 回读原文。")
+
+    @contextmanager
+    def model_slot():
+        # TimedChat owns one pipe. Never interleave messages from different requests.
+        if not generation.acquire(blocking=False):
+            raise HTTPException(429, "本地模型正在处理其他请求", headers={"Retry-After": "1"})
+        try:
+            yield
+        finally:
+            generation.release()
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_input(request, exc):
+        # Do not echo uploaded bytes, prompts or local paths in errors.
+        fields = [{"loc": e["loc"], "type": e["type"]} for e in exc.errors()]
+        return JSONResponse({"detail": fields}, status_code=422)
+
+    @app.exception_handler(sqlite3.Error)
+    @app.exception_handler(OSError)
+    async def storage_error(request, exc):
+        return JSONResponse({"detail": "本地存储暂不可用，请检查索引和文件权限"}, status_code=503)
+
+    @app.exception_handler(ValueError)
+    async def invalid_state(request, exc):
+        return JSONResponse({"detail": "索引或模型配置不可用，请检查同步状态和检索参数"}, status_code=503)
+
+    @app.exception_handler(sessions.SessionConflict)
+    async def conflict(request, exc):
+        return JSONResponse({"detail": "会话或索引已变化，请刷新后重试"}, status_code=409)
+
+    @app.get("/health", summary="检查服务和本地文件状态")
+    def health():
+        return dict(status="ok", index_present=db.is_file(), model_present=llm.is_file())
+
+    @app.post("/search", summary="检索手册片段")
+    def find(body: SearchRequest):
+        return library.query(db, body.question, body.k, search=search)
+
+    @app.get("/evidence/{evidence_id}", summary="按证据编号回读原文")
+    def evidence(evidence_id: str):
+        try:
+            return library.show(db, evidence_id)
+        except library.EvidenceNotFound as exc:
+            raise HTTPException(404, "引用不存在或已过期") from exc
+
+    @app.post("/ask", summary="根据原文回答一个问题")
+    def ask(body: AskRequest):
+        with model_slot():
+            try:
+                return qa.ask(db, generate=worker, search=search, **body.model_dump())
+            except TimeoutError as exc:
+                raise HTTPException(504, "模型推理超时") from exc
+            except (qa.ModelUnavailable, qa.GenerationError, ConnectionError) as exc:
+                raise HTTPException(503, "请检查本地模型和运行环境") from exc
+
+    @app.post("/agent", summary="查看工具调用轨迹，可选多轮会话")
+    def run_agent(body: AgentRequest):
+        options = body.model_dump(exclude={"question", "session", "from_turn", "standalone"})
+        options.update(search=search, retries=retries)
+        with model_slot():
+            if body.session is None:
+                result = agent.run(db, body.question, worker.complete, **options)
+            else:
+                result = sessions.chat(db, body.session, body.question, worker.complete,
+                                       from_turn=body.from_turn, standalone=body.standalone, **options)
+        return _result(result)
+
+    @app.get("/sessions/{session}/history", summary="查看本地会话记录")
+    def history(session: SessionName, limit: Annotated[int, Query(ge=1, le=sessions.KEEP_TURNS)] = sessions.KEEP_TURNS,
+                answers: bool = False):
+        return sessions.history(db, session, limit, answers=answers)
+
+    @app.post("/measure", summary="上传二值 PNG 掩膜，统计前景像素并可选查询手册")
+    def measure(mask: Annotated[UploadFile, File(description="灰度 PNG，仅含 0 和 255")],
+                height: Annotated[int, Form(gt=0)], width: Annotated[int, Form(gt=0)],
+                row_mm: Annotated[float | None, Form(gt=0, allow_inf_nan=False)] = None,
+                col_mm: Annotated[float | None, Form(gt=0, allow_inf_nan=False)] = None,
+                explain: Annotated[bool, Form()] = False):
+        if (row_mm is None) != (col_mm is None):
+            raise HTTPException(422, "行列间距须一起提供或一起省略")
+        data = mask.file.read(measurement.MAX_MASK_BYTES + 1)
+        if len(data) > measurement.MAX_MASK_BYTES:
+            raise HTTPException(413, "掩膜不能超过 16 MiB")
+        spacing = None if row_mm is None else [row_mm, col_mm]
+        try:
+            with decoding:
+                facts = measurement.measure(data, [height, width], spacing)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if not explain:
+            return dict(measurement=facts)
+        try:
+            with model_slot():
+                result = measurement.explain(db, facts, worker.complete, search=search, retries=retries)
+        except HTTPException as exc:
+            if exc.status_code != 429:
+                raise
+            return JSONResponse(dict(status="failed", reason="model_busy", measurement=facts,
+                                     answer=exc.detail, citations=[]), status_code=429, headers=exc.headers)
+        except (ValueError, sqlite3.Error, OSError):
+            result = dict(status="failed", reason="index_unavailable", measurement=facts,
+                          answer="无法回读手册，请检查本地索引。", citations=[])
+        return _result(result)
+
+    # Register last so the optional workbench never masks API routes.
+    web = Path(__file__).with_name("_web")
+    if (web / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=web, html=True), name="workbench")
+    return app
