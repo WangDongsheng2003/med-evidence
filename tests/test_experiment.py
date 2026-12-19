@@ -10,6 +10,41 @@ from med_evidence.index import search_index
 
 
 class ExperimentTests(unittest.TestCase):
+    def test_retrieval_comparison_requires_identical_dataset_and_labels(self):
+        score = dict(outcome="answered", coverage={"primary": {"matched": ["a#1"]}})
+        row = dict(query="example", relevant=["a#1"], phrases=["test"],
+                   ranked={"BM25": ["a#1"]}, scores={"BM25": score})
+        report = dict(dataset="same", version=1, documents={}, settings={}, k=3, cases=[row])
+        previous = deepcopy(report)
+        previous["cases"][0]["ranked"]["BM25"] = ["a#2"]
+        with self.assertRaises(ValueError):
+            experiment.with_baseline(report, previous)
+        compared = experiment.with_baseline(report, previous, compare_retrieval=True)["cases"][0]
+        self.assertEqual(compared["original_ranked"]["BM25"], ["a#2"])
+        self.assertEqual(compared["baseline"]["BM25"]["coverage"], score["coverage"])
+        with self.assertRaises(ValueError):
+            experiment.with_baseline(report, dict(previous, dataset="changed"), compare_retrieval=True)
+        previous["cases"][0]["anchors"] = {"a#1": "different"}
+        with self.assertRaises(ValueError):
+            experiment.with_baseline(report, previous, compare_retrieval=True)
+
+    def test_split_control_reuses_one_generation_per_method(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        db = root / "experiment.db"
+        library.sync(db, Path("examples"))
+        source = json.loads(Path("examples/evaluation.json").read_text(encoding="utf-8"))
+        source["cases"] = [dict(query="前景像素数如何计算？像素间距缺失时保留什么？",
+                                relevant={"manual.pdf": [1, 2]})]
+        path = root / "set.json"
+        path.write_text(json.dumps(source))
+        model = Mock(return_value='{"sources":[1,2]}')
+        methods = {"BM25": search_index, "RRF": search_index}
+        result = experiment.compare(db, path, methods, model, 3, decompose=True)
+        case, = result["cases"]
+        self.assertEqual(len(case["subqueries"]), 2)
+        self.assertEqual(model.call_count, 2)
+        self.assertEqual(case["scores"]["BM25"]["split_only"]["outcome"], "answered")
+
     def test_anchor_needs_correct_document_page_and_unsplit_text(self):
         labels = {"a#1": "first line", "b#1": "second line"}
         chunks = [dict(sha256="a", page=1, text="first\nline second line"),

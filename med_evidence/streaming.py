@@ -9,7 +9,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import Field
 
-from . import agent, deepseek, library, qa, sessions, support
+from . import agent, deepseek, library, multisearch, qa, sessions, support
 from .api import FilteredSearch, SessionName
 from .catalog import restrict
 
@@ -40,14 +40,21 @@ def _prepare(db, body, search):
     if "status" in state:
         return {}, dict(state, session=body.session), None
     question = state.get("effective", body.question)
+    single = body.provider == "local" and not body.session
+    parts = multisearch.split(question, body.k) if single else []
     with library._snapshot(db) as conn:
-        evidence, retrieved = qa._context(conn, question, search, body.k, 1600)
+        evidence, retrieved = qa._context(conn, question, multisearch.routed(search, parts), body.k, 1600)
         if body.provider == "deepseek" and evidence:
             evidence = deepseek.candidates(conn, evidence, question)
             if not evidence:
                 return state, qa._abstain("weak_overlap"), None
     if _identity(db, body) != identity:
         raise sessions.SessionConflict()
+    if single:
+        check = qa.single(question, evidence, retrieved, None, parts)
+        if check["status"] != "preview":
+            return state, check, None
+        return state, None, (evidence, retrieved, parts)
     if not evidence:
         return state, qa._abstain("context_too_small" if retrieved else "no_hits"), None
     if not any(qa.supported_intent(question, e["text"]) for e in evidence):
@@ -83,7 +90,7 @@ def mount_qa(app, db, worker, model_slot, search, retries):
         data, _, binding = prepared
         return dict(data=data, confirmation=binding, model=deepseek.MODEL)
 
-    def local(body, question, scoped, usage):
+    def local(body, question, scoped, usage, prepared):
         def complete(messages, schema=None):
             value = worker.complete(messages, qa.selection_schema(messages) if schema is None else schema)
             for field, count in (qa.token_counts(worker.last_usage) or {}).items():
@@ -94,7 +101,8 @@ def mount_qa(app, db, worker, model_slot, search, retries):
             if body.session:
                 return agent.run(db, question, complete, search=scoped, plan=True,
                                  k=body.k, retries=retries)
-            return qa.ask(db, question, generate=complete, search=scoped, k=body.k, focus=True)
+            evidence, retrieved, parts = prepared
+            return qa.single(question, evidence, retrieved, complete, parts, focus=True)
 
     @app.post("/qa/stream")
     async def answer(body: Scope, request: Request):
@@ -145,7 +153,8 @@ def mount_qa(app, db, worker, model_slot, search, retries):
                         dict(tool="search"), dict(tool="answer", accepted=list(seen))])
                 elif prepared:
                     yield _event("status", text="本地模型正在核对引用")
-                    result = await asyncio.to_thread(local, body, state.get("effective", body.question), scoped, usage)
+                    result = await asyncio.to_thread(local, body, state.get("effective", body.question),
+                                                     scoped, usage, prepared)
                 if await request.is_disconnected():
                     return
                 if state:

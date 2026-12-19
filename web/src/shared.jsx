@@ -126,6 +126,14 @@ export function Supplementary({ items, open }) {
   </details>
 }
 
+export function Subqueries({ parts }) {
+  if (!parts?.length) return null
+  return <details className="subqueries">
+    <summary>原问题与 {parts.length} 个子问题分别检索</summary>
+    <ol>{parts.map(part => <li key={part}>{part}</li>)}</ol>
+  </details>
+}
+
 export function Answer({ data, open }) {
   return (
     <>
@@ -139,6 +147,7 @@ export function Answer({ data, open }) {
           ))}
         </div>
       )}
+      <Subqueries parts={data.subqueries} />
       <div className="answer">{data.answer}</div>
       {data.status === 'abstained' && refusalReason(data.reason) &&
         <p className="small usage">{refusalReason(data.reason)}</p>}

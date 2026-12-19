@@ -776,6 +776,9 @@ blockquote {
 .answer {
   white-space: pre-line;
 }
+.subqueries {margin:0 0 12px;font-size:13px;line-height:1.7;overflow-wrap:anywhere}
+.subqueries summary {cursor:pointer;color:var(--teal);font-weight:600}
+.subqueries ol {padding-left:24px;margin-top:6px}
 .supplementary {
   margin-top: 12px;
   color: var(--muted);

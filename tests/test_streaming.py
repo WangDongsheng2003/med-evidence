@@ -69,6 +69,19 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([c["page"] for c in result["supplementary"]], [1])
         call.assert_called_once()
 
+    async def test_local_compound_uses_one_scoped_snapshot_and_leaves_cloud_unchanged(self):
+        q = "前景像素数如何计算？像素间距缺失时保留什么？"
+        with patch("med_evidence.api.TimedChat.complete", return_value='{"sources":[1,2]}') as call:
+            events = frames(await self.stream(provider="local", session=None, question=q))
+            event, result = events[-1]
+            self.assertEqual(event, "done")
+            self.assertEqual(len(result["subqueries"]), 2)
+            self.assertEqual(json.loads(call.call_args.args[0][-1]["content"])["question"], q)
+            bad = frames(await self.stream(provider="local", session=None, question=q, source="0"*64))
+            self.assertEqual(bad[-1][1]["reason"], "no_hits")
+            call.assert_called_once()
+        self.assertNotIn("subqueries", (await self.preview())["data"])
+
     async def test_preview_and_replay(self):
         info = await self.preview()
         self.assertEqual(set(info["data"]), {"question", "evidence"})
@@ -261,9 +274,11 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events[-1][1]["status"], "abstained")
 
     async def test_local_and_clarify(self):
-        with patch("med_evidence.streaming.qa.ask", return_value={"answer": "local"}) as run:
+        with patch("med_evidence.api.TimedChat.complete", return_value='{"sources":[1]}') as run:
             events = frames(await self.stream(provider="local", session=None))
-            self.assertEqual(events[-1][1]["answer"], "local")
+            self.assertEqual(events[-1][0], "done")
+            self.assertIn("保留前景像素数", events[-1][1]["answer"])
+            self.assertEqual(events[-1][1]["stats"]["provider"], "local")
             run.assert_called_once()
         result = frames(await self.stream(question="那怎么办？"))[-1][1]
         self.assertEqual(result["status"], "clarify")

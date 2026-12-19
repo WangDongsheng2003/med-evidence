@@ -21,6 +21,23 @@ export function scoreAnswer(row, result, documents) {
   }
 }
 
+export function routeComparison(row, name) {
+  const current = row.scores[name], baseline = row.baseline[name]
+  const control = current.split_only
+  const matched = (score, phase) => {
+    const targets = score.coverage?.[phase]?.matched || score.matched || []
+    return row.relevant.every(key => targets.includes(key))
+  }
+  const complete = score => row.anchors ? matched(score, 'primary') : !!score.full_coverage
+  const retrieved = (score, pages) => row.anchors ? matched(score, 'retrieved')
+    : row.relevant.every(key => pages.includes(key))
+  return {
+    originalHits: retrieved(baseline, row.original_ranked[name]),
+    routedHits: retrieved(current, row.ranked[name]),
+    before: complete(baseline), routed: complete(control), final: complete(current),
+  }
+}
+
 export function coverageCounts(rows, name) {
   const labeled = rows.filter(row => row.anchors && row.scores[name].coverage)
   const counts = { total: labeled.length, retrieved: 0, first: 0, selected: 0, primary: 0,
@@ -42,8 +59,9 @@ export function verdict(score, row) {
     error: '执行异常', false_answer: '误答', false_refusal: '误拒', correct_refusal: '正确拒答',
   })[score.outcome] || '待核对'
   if (!score.full_coverage) return '页未齐'
-  if (score.anchorsMatched === false || (score.coverage && row &&
-      !row.relevant.every(key => score.coverage.primary.matched.includes(key)))) return '缺原文'
+  const matched = score.coverage?.primary.matched || score.matched
+  if (score.anchorsMatched === false || (matched && row &&
+      !row.relevant.every(key => matched.includes(key)))) return '缺原文'
   if (!score.all_phrases) return '缺短语'
   return score.exact_pages ? '完全匹配' : '含额外页'
 }

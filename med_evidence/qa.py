@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 import sys
 
-from . import support
+from . import multisearch, support
 from .index import search_index, terms, validate_query
 from .library import _quote, _snapshot
 
@@ -159,7 +159,7 @@ def _tokens(text, policy):
     return set(terms(text))
 
 
-def _validate(raw, evidence, question, policy="strict"):
+def _validate(raw, evidence, question, policy="strict", parts=()):
     try:
         data = json.loads(raw, object_pairs_hook=_unique_object)
     except (TypeError, ValueError, RecursionError):
@@ -171,13 +171,13 @@ def _validate(raw, evidence, question, policy="strict"):
         return _abstain("invalid_response")
     if not ids:
         return _abstain("insufficient_evidence")
-    return review(question, _extract(ids, evidence, question, policy))
+    return review(question, _extract(ids, evidence, question, policy), parts)
 
 
-def review(question, result):
+def review(question, result, parts=()):
     """Check only the evidence actually cited, after ID and tool validation."""
     if result["status"] == "answered":
-        reason = support.reason(question, result["citations"])
+        reason = support.reason(question, result["citations"], parts)
         if reason:
             return _abstain(reason)
     return result
@@ -225,7 +225,7 @@ def _render(citations):
     return dict(status="answered", answer=answer, citations=citations)
 
 
-def _decide(question, evidence, retrieved, generate, policies):
+def _decide(question, evidence, retrieved, generate, policies, parts=()):
     """Use a single generation for all requested policies, without any gold labels."""
     info = dict(retrieved=retrieved, included=len(evidence),
                 evidence_chars=sum(len(c["text"]) for c in evidence))
@@ -234,17 +234,17 @@ def _decide(question, evidence, retrieved, generate, policies):
         return {p: dict(**info, **result) for p in policies}
     if not any(supported_intent(question, item["text"]) for item in evidence):
         return {p: dict(**info, **_abstain("unsupported_intent")) for p in policies}
-    if reason := support.reason(question, evidence):
+    if reason := support.reason(question, evidence, parts):
         return {p: dict(**info, **_abstain(reason)) for p in policies}
     messages = _messages(question, evidence)
     if generate is None:
         return {p: dict(**info, status="preview", messages=messages, evidence=evidence)
                 for p in policies}
     raw = generate(messages)
-    return {p: dict(**info, **_validate(raw, evidence, question, p)) for p in policies}
+    return {p: dict(**info, **_validate(raw, evidence, question, p, parts)) for p in policies}
 
 
-def focus_answer(question, result, policy="strict"):
+def focus_answer(question, result, policy="strict", parts=()):
     """Keep supplementary links separate from the primary extractive answer."""
     if result["status"] != "answered" or len(result["citations"]) < 2:
         return result
@@ -253,7 +253,7 @@ def focus_answer(question, result, policy="strict"):
     if not folded:
         return result
     keep = [item["id"] for item in citations if item["id"] not in folded]
-    primary = review(question, _extract(keep, citations, question, policy))
+    primary = review(question, _extract(keep, citations, question, policy), parts)
     if primary["status"] != "answered":
         return result
     links = [{key: item[key] for key in ("id", "evidence_id", "page", "sources")}
@@ -262,10 +262,19 @@ def focus_answer(question, result, policy="strict"):
 
 
 def ask(path: Path, question: str, generate, *, k=3, search=search_index, context_chars=1600,
-        policy="strict", focus=False):
+        policy="strict", focus=False, decompose=False):
     if policy not in POLICIES:
         raise ValueError("未知的拒答策略")
+    validate_query(question, k)
+    parts = multisearch.split(question, k) if decompose else []
     with _snapshot(path) as db:
-        evidence, retrieved = _context(db, question, search, k, context_chars)
-    result = _decide(question, evidence, retrieved, generate, [policy])[policy]
-    return focus_answer(question, result, policy) if focus else result
+        evidence, retrieved = _context(db, question, multisearch.routed(search, parts), k, context_chars)
+    return single(question, evidence, retrieved, generate, parts, policy=policy, focus=focus)
+
+
+def single(question, evidence, retrieved, generate, parts, *, policy="strict", focus=False):
+    """Answer from one set of snapshot-bound candidates, including in the workbench."""
+    result = _decide(question, evidence, retrieved, generate, [policy], parts)[policy]
+    if parts:
+        result["subqueries"] = parts
+    return focus_answer(question, result, policy, parts) if focus else result

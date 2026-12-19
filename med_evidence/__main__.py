@@ -92,6 +92,7 @@ def main():
         command.add_argument("--context-chars", type=int, default=1600, help="证据原文总字符数上限")
     ask.add_argument("--preview", action="store_true", help="仅查看送给生成模型的消息，不生成回答")
     ask.add_argument("--focus", action="store_true", help="将重复覆盖问题词的弱匹配页列为补充来源")
+    ask.add_argument("--decompose", action="store_true", help="对复合问题分别检索并合并候选")
     build = commands.add_parser("embed", help="为已同步的片段生成本地向量")
     for command in (build, query, evaluation, ask, check, runner, measure, serve):
         command.add_argument("--model-dir", type=Path, required=command is build,
@@ -190,7 +191,8 @@ def main():
             result = sessions.history(args.db, args.session, args.limit, answers=args.answers)
         elif args.action == "ask":
             result = qa.ask(args.db, args.question, generator, k=args.k, search=retrieve,
-                            context_chars=args.context_chars, policy=args.policy, focus=args.focus)
+                            context_chars=args.context_chars, policy=args.policy, focus=args.focus,
+                            decompose=args.decompose)
             result["policy"] = args.policy
         elif args.action == "evaluate-qa":
             result = evaluate_qa(args.db, args.dataset, generator, k=args.k, search=retrieve,

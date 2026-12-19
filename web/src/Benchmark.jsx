@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, Download, Search, ListChecks, X } from 'lucide-react'
 import { Consent } from './Knowledge'
-import { Answer, Busy, Notice, Supplementary } from './shared'
+import { Answer, Busy, Notice, Subqueries, Supplementary } from './shared'
 import { request, streamQA } from './client'
-import { baselineChange, counts, coverageCounts, foldedReference, refusalReason, scoreAnswer, verdict } from './scoring'
+import { baselineChange, counts, coverageCounts, foldedReference, refusalReason, routeComparison, scoreAnswer, verdict } from './scoring'
 import './benchmark.css'
 
 const pct = n => n == null ? '—' : (n * 100).toFixed(1).replace(/\.0$/, '') + '%'
@@ -38,6 +38,23 @@ function Tables({ data, positives }) {
 
 const groups = { regression: '回归题', development: '调试题', holdout: '独立验证题',
   double: '双页题', triple: '三页题', cross: '跨文献题', exception: '否定与例外题' }
+
+function RouteCheck({ rows, anchored }) {
+  const positives = rows.filter(row => row.relevant.length && (!anchored || row.anchors))
+  const keys = ['originalHits', 'routedHits', 'before', 'routed', 'final']
+  return <div className="evidenceCheck routeCheck">
+    <strong>分路检索对照 · {anchored ? '逐页原文齐全' : '标注页齐全'}</strong>
+    <div className="tableScroll"><table>
+      <thead><tr><th>方案</th><th>原检索</th><th>分路检索</th><th>原回答</th><th>仅拆解</th><th>新版回答</th></tr></thead>
+      <tbody>{['BM25', 'RRF'].map(name => {
+        const results = positives.map(row => routeComparison(row, name))
+        return <tr key={name}><th>{name}</th>{keys.map(key =>
+          <td key={key}>{results.length ? results.filter(item => item[key]).length + '/' + results.length : '—'}</td>)}</tr>
+      })}</tbody>
+    </table></div>
+    <p>前两列核对检索候选，后三列核对最终引用。“仅拆解”保留原证据检查。只统计有依据题。</p>
+  </div>
+}
 
 function EvidenceCheck({ rows }) {
   const stages = ['retrieved', 'first', 'selected', 'primary']
@@ -87,6 +104,7 @@ function Badge({ score, row }) {
 
 function Details({ row, open, cloud }) {
   return <div className="evalDetail">
+    <Subqueries parts={row.subqueries} />
     <div className="evalRefs">
       <div><strong>标注依据</strong>
         {row.anchors ? row.relevant.map((key, i) =>
@@ -97,7 +115,8 @@ function Details({ row, open, cloud }) {
       </div>
       {Object.entries(row.scores).map(([name, item]) =>
         <div key={name}><strong>{name} · {seconds(item.ms)}</strong>
-          {row.baseline && <p>基线 {verdict(row.baseline[name])} → 本次 {verdict(item, row)}<br />
+          {row.baseline && <p>基线 {verdict(row.baseline[name], row)}
+            {item.split_only && <> → 仅拆解 {verdict(item.split_only, row)}</>} → 本次 {verdict(item, row)}<br />
             输出 token　{row.baseline[name].completion_tokens ?? '—'} → {item.usage?.completion_tokens ?? '—'}</p>}
           <p>{item.cited.join('、') || refusalReason(item.reason) || item.reason || '无引用'}</p>
           {item.coverage && row.relevant.map((key, i) => {
@@ -118,7 +137,8 @@ function Details({ row, open, cloud }) {
     </div>
     <details><summary>查看四种方案的检索排名</summary>
       {Object.entries(row.ranked).map(([name, pages]) =>
-        <p key={name}><b>{name}</b>　{pages.join(' → ') || '无候选'}</p>)}
+        <p key={name}><b>{name}</b>　{row.original_ranked && <>基线 {row.original_ranked[name].join(' → ') || '无候选'}<br />本次 </>}
+          {pages.join(' → ') || '无候选'}</p>)}
     </details>
     {cloud && <div className="evalCloud"><strong>DeepSeek 路径 · {verdict(cloud.score)}</strong>
       <Answer data={cloud.result} open={open} /></div>}
@@ -148,10 +168,16 @@ export default function Benchmark({ open }) {
   const positives = data.cases.filter(row => row.relevant.length).length
   const completed = Object.keys(cloud).length
   const compare = data.cases.every(row => row.baseline)
+  const routed = compare && data.cases.every(row => row.original_ranked && row.scores.BM25.split_only)
   const focused = data.cases.some(row => row.scores.BM25.supplementary)
   const subset = data.cases.filter(row => group === 'all' || row.group === group)
   const visible = subset.filter(row => {
     if (filter === 'out') return !row.relevant.length
+    if (filter === 'split') return row.subqueries?.length
+    if (filter === 'gain' || filter === 'loss') return row.relevant.length && ['BM25', 'RRF'].some(name => {
+      const { before, final } = routeComparison(row, name)
+      return filter === 'gain' ? !before && final : before && !final
+    })
     if (filter === 'previous') return Object.values(row.baseline).some(item => item.outcome === 'error')
     if (filter === 'newWrong') return Object.keys(row.scores).some(name =>
       row.baseline[name].outcome !== 'false_answer' && row.scores[name].outcome === 'false_answer')
@@ -243,6 +269,9 @@ export default function Benchmark({ open }) {
           <option value="out">库外题</option><option value="diff">两种本地结果不同</option>
           <option value="review">误答、误拒与异常</option>
           <option value="multi">多页标注题</option>
+          {routed && <option value="split">已拆解问题</option>}
+          {routed && <option value="gain">回答新增齐全</option>}
+          {routed && <option value="loss">回答不再齐全</option>}
           {anchored && <option value="miss">候选原文不齐</option>}
           {anchored && <option value="blocked">候选齐全但回答缺依据</option>}
           {focused && <option value="folded">含补充来源</option>}
@@ -252,6 +281,7 @@ export default function Benchmark({ open }) {
         </select>
       </div>
       <Refusals rows={visible} compare={compare} />
+      {routed && <RouteCheck rows={visible} anchored={anchored} />}
       {anchored && <EvidenceCheck rows={visible} />}
       {!visible.length && <p className="small">当前筛选条件下没有题目。</p>}
       <p className="small">以上拒答统计随筛选更新。展开查看原文。DeepSeek 先在本机核对候选，依据不足时直接拒答，其余逐题确认后发送。刷新前请导出对照结果。</p>

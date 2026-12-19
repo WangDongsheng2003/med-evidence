@@ -6,7 +6,7 @@ from pathlib import Path
 import statistics
 import time
 
-from . import evaluation, library, qa, qa_evaluation
+from . import evaluation, library, multisearch, qa, qa_evaluation
 from .hybrid import HybridSearch
 from .index import search_index
 from .inference import LocalEncoder, LocalReranker
@@ -40,7 +40,7 @@ def _coverage(items, names, anchors):
     return dict(pages=sorted(pages), matched=sorted(matched))
 
 
-def run(db_path, dataset, models, *, k=3):
+def run(db_path, dataset, models, *, k=3, decompose=False):
     model = qa.LocalChat(models / "generator/model.gguf")
     vector = VectorSearch(LocalEncoder(models / "encoder"))
     scorer = LocalReranker(models / "reranker")
@@ -48,10 +48,10 @@ def run(db_path, dataset, models, *, k=3):
         "BM25": search_index, "Vector": vector, "RRF": HybridSearch(vector, 10),
         "RRF+Rerank": HybridSearch(vector, 10, reranker=scorer),
     }
-    return compare(db_path, dataset, methods, model, k)
+    return compare(db_path, dataset, methods, model, k, decompose=decompose)
 
 
-def compare(db_path, dataset, methods, model, k):
+def compare(db_path, dataset, methods, model, k, *, decompose=False):
     raw = dataset.read_bytes()
     fingerprint = hashlib.sha256(raw).hexdigest()
     with library._snapshot(db_path) as db:
@@ -64,6 +64,8 @@ def compare(db_path, dataset, methods, model, k):
                    for q, relevant, labels in cases]
         inputs = json.loads(raw.decode("utf-8-sig"))["cases"]
         for number, (record, case) in enumerate(zip(records, inputs), 1):
+            if decompose:
+                record["subqueries"] = multisearch.split(record["query"], k)
             if "anchors" in case:
                 record["anchors"] = _check_anchors(db, meta["documents"], record["relevant"],
                                                    case["anchors"], number)
@@ -78,7 +80,8 @@ def compare(db_path, dataset, methods, model, k):
             rows = []
             for record, (q, relevant, labels) in zip(records, cases):
                 start = time.perf_counter()
-                hits, n = qa._context(db, q, search, k, 1600)
+                routed = multisearch.routed(search, record.get("subqueries"))
+                hits, n = qa._context(db, q, routed, k, 1600)
                 elapsed = round(1000 * (time.perf_counter() - start), 2)
                 ranked = [f"{names[h['sha256']]}#{h['page']}" for h in hits]
                 record["ranked"][name] = ranked
@@ -105,23 +108,36 @@ def compare(db_path, dataset, methods, model, k):
             hits, n, retrieval_ms = prepared[name, q]
             model.last_usage = None
             called = False
+            raw = None
+            parts = record.get("subqueries", [])
 
             def generate(messages):
-                nonlocal called
+                nonlocal called, raw
                 called = True
-                return model(messages)
+                raw = model(messages)
+                return raw
 
             start = time.perf_counter()
             try:
-                answer = qa._decide(q, hits, n, generate, ["strict"])["strict"]
+                answer = qa._decide(q, hits, n, generate, ["strict"], parts)["strict"]
             except qa.OutputLimit:
                 answer = dict(status="failed", reason="output_limit", citations=[])
             except qa.GenerationError:
                 answer = dict(status="failed", reason="generation_error", citations=[])
             selected = answer["citations"]
-            answer = qa.focus_answer(q, answer)
+            answer = qa.focus_answer(q, answer, parts=parts)
             elapsed = round(retrieval_ms + 1000 * (time.perf_counter() - start), 2)
             row = qa_evaluation._score(answer, names, relevant, labels)
+            if decompose:
+                # Re-score the same selection with the original checks. No second inference.
+                control = answer
+                if parts and answer["status"] != "failed":
+                    control = qa._decide(q, hits, n, lambda _: raw, ["strict"])["strict"]
+                    control = qa.focus_answer(q, control)
+                row["split_only"] = qa_evaluation._score(control, names, relevant, labels)
+                if "anchors" in record:
+                    row["split_only"]["matched"] = _coverage(
+                        control["citations"], names, record["anchors"])["matched"]
             if "anchors" in record:
                 stages = dict(retrieved=hits, first=selected[:1], selected=selected,
                               primary=answer["citations"])
@@ -142,16 +158,20 @@ def compare(db_path, dataset, methods, model, k):
                 cases=records, retrieval=retrieval, local=local)
 
 
-def with_baseline(data, previous):
-    """Pair scores only after inference, checking the actual labels and ranked pages."""
+def with_baseline(data, previous, *, compare_retrieval=False):
+    """Compare changed ranks only with explicit opt-in and an identical dataset digest."""
     metadata = ("version", "documents", "settings", "k")
+    if compare_retrieval:
+        metadata += ("dataset",)
     if (any(data[key] != previous[key] for key in metadata)
             or len(data["cases"]) != len(previous["cases"])):
         raise ValueError("基线报告的文献、配置或题数不匹配")
     cases = []
     fields = ("outcome", "reason", "full_coverage", "exact_pages", "all_phrases")
     for i, (row, old) in enumerate(zip(data["cases"], previous["cases"]), 1):
-        if (any(row[key] != old[key] for key in ("query", "relevant", "phrases", "ranked"))
+        if (any(row[key] != old[key] for key in ("query", "relevant", "phrases"))
+                or (not compare_retrieval and row["ranked"] != old["ranked"])
+                or row["ranked"].keys() != old["ranked"].keys()
                 or row.get("group") != old.get("group")
                 or row.get("anchors") != old.get("anchors")
                 or row["scores"].keys() != old["scores"].keys()):
@@ -160,6 +180,10 @@ def with_baseline(data, previous):
         for name, score in old["scores"].items():
             baseline[name] = {key: score[key] for key in fields if key in score}
             baseline[name]["completion_tokens"] = (score.get("usage") or {}).get("completion_tokens")
+            if compare_retrieval and "coverage" in score:
+                baseline[name]["coverage"] = score["coverage"]
+        if compare_retrieval:
+            row = dict(row, original_ranked=old["ranked"])
         cases.append(dict(row, baseline=baseline))
     return dict(data, cases=cases)
 
@@ -171,13 +195,18 @@ def main():
     parser.add_argument("--models", type=Path, default=Path("local"))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--baseline", type=Path, help="用相同题目与候选页的历史报告对照")
+    parser.add_argument("--decompose", action="store_true", help="分路检索并用同一次生成对照原证据检查")
+    parser.add_argument("--retrieval-baseline", type=Path, help="比较同一冻结题集的不同候选排名")
     args = parser.parse_args()
     if args.out.exists():
         parser.error("报告已存在，请选择新的输出文件")
-    previous = json.loads(args.baseline.read_text(encoding="utf-8-sig")) if args.baseline else None
-    data = run(args.db, args.dataset, args.models)
+    if args.baseline and args.retrieval_baseline:
+        parser.error("只可选一种基线")
+    path = args.baseline or args.retrieval_baseline
+    previous = json.loads(path.read_text(encoding="utf-8-sig")) if path else None
+    data = run(args.db, args.dataset, args.models, decompose=args.decompose)
     if previous is not None:
-        data = with_baseline(data, previous)
+        data = with_baseline(data, previous, compare_retrieval=bool(args.retrieval_baseline))
     with args.out.open("x", encoding="utf-8") as output:
         json.dump(data, output, ensure_ascii=False, indent=2)
 

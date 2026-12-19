@@ -98,7 +98,28 @@ def secondary_ids(question, citations):
     return {c["id"] for c in citations if (c["sha256"], c["page"]) in folded}
 
 
-def reason(question, evidence):
+def _parts_supported(parts, texts):
+    """Require local, distinctive overlap for every clause before overriding a gap."""
+    if not parts:
+        return False
+    sequences = [[t for t in terms(_ZH_BREAK.sub(" ", _normalize(p))) if t not in _EN_FILLER]
+                 for p in parts]
+    topics = [set(seq) for seq in sequences]
+    passages = [set(_passage_terms(t)) for t in texts]
+    for i, topic in enumerate(topics):
+        distinct = topic - set().union(*(topics[:i] + topics[i+1:]))
+        # A long shared topic at just one end must not hide an unsupported request.
+        seq = sequences[i]
+        width = (len(seq) + 2) // 3
+        first, last = set(seq[:width]), set(seq[-width:])
+        if not any(len(topic & words) >= max(3, len(topic) * 0.4) and distinct & words
+                   and first & words and last & words
+                   for words in passages):
+            return False
+    return True
+
+
+def reason(question, evidence, parts=()):
     """Return a refusal reason, or None if this lexical check is inconclusive."""
     if not evidence:
         return None
@@ -115,6 +136,6 @@ def reason(question, evidence):
         words.update(_passage_terms(text))
     if words.intersection({"mm", "cm", "kg", "mg", "ml", "mhz", "hz", "mm2", "cm2"}):
         words.update({"unit", "units"})
-    if _uncovered(query, words):
+    if _uncovered(query, words) and not _parts_supported(parts, texts):
         return "missing_focus"
     return None

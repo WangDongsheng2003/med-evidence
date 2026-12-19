@@ -1,10 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { baselineChange, counts, coverageCounts, foldedReference, refusalReason, scoreAnswer, verdict } from '../src/scoring.js'
+import { baselineChange, counts, coverageCounts, foldedReference, refusalReason, routeComparison, scoreAnswer, verdict } from '../src/scoring.js'
 
 const docs = { manual: 'hash' }
 const row = { relevant: ['manual#2'], phrases: ['required text'] }
 const citation = { sha256: 'hash', page: 2, text: 'required\ntext' }
+
+test('route comparison distinguishes correct pages from matching excerpts', () => {
+  const found = {matched: ['a#1']}, missed = {matched: []}
+  const old = {coverage:{retrieved:missed,primary:missed},full_coverage:true}
+  const score = {coverage:{retrieved:found,primary:found},split_only:{matched:[],full_coverage:true},full_coverage:true}
+  const sample = {anchors:{'a#1':'value'}, relevant:['a#1'], scores:{BM25:score},baseline:{BM25:old},
+    original_ranked:{BM25:['a#1']},ranked:{BM25:['a#1']}}
+  assert.deepEqual(routeComparison(sample, 'BM25'),
+    {originalHits:false, routedHits:true, before:false, routed:false, final:true})
+  delete sample.anchors
+  assert.equal(routeComparison(sample, 'BM25').before,true)
+})
 
 test('complete questions and individual page excerpts use separate denominators', () => {
   const one = {matched:['a#1']}, both = {matched:['a#1','b#1']}
