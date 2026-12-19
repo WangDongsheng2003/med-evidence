@@ -52,7 +52,7 @@ def _prepare(db, body, search):
     if _identity(db, body) != identity:
         raise sessions.SessionConflict()
     if single:
-        check = qa.single(question, evidence, retrieved, None, parts)
+        check = qa.single(question, evidence, retrieved, None, parts, plan=plan)
         if check["status"] != "preview":
             return state, check, None
         return state, None, (evidence, retrieved, parts, plan)

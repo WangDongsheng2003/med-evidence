@@ -200,6 +200,8 @@ export default function Benchmark({ open }) {
     if (filter === 'retry') return Object.values(row.scores).some(s => s.model_calls > 1)
     if (filter === 'lookup') return Object.values(row.scores).some(s => s.lookups > 0)
     if (filter === 'partial') return Object.values(row.scores).some(s => s.reason === 'partial_evidence')
+    if (filter === 'detail') return Object.values(row.scores).some(s =>
+      ['missing_attribute', 'missing_relation'].includes(s.reason))
     if (filter === 'gain' || filter === 'loss') return row.relevant.length && ['BM25', 'RRF'].some(name => {
       const { before, final } = routeComparison(row, name)
       return filter === 'gain' ? !before && final : before && !final
@@ -299,6 +301,7 @@ export default function Benchmark({ open }) {
           {verified && <option value="retry">重新选证</option>}
           {verified && <option value="lookup">已补查</option>}
           {verified && <option value="partial">子问题缺依据</option>}
+          <option value="detail">缺少字段值或人物依据</option>
           {(routed || (verified && compare)) && <option value="gain">回答新增齐全</option>}
           {(routed || (verified && compare)) && <option value="loss">回答不再齐全</option>}
           {anchored && <option value="miss">候选原文不齐</option>}

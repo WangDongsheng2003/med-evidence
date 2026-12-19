@@ -80,7 +80,7 @@ test('errors cannot count as refusals', () => {
 
 test('support checks count as refusals, skipped calls are counted separately', () => {
   const rows = []
-  for (const reason of ['missing_value', 'missing_focus']) {
+  for (const reason of ['missing_value', 'missing_focus', 'missing_attribute', 'missing_relation']) {
     const result = {status:'abstained', reason, citations:[]}
     assert.ok(refusalReason(reason))
     for (const test of [row, { relevant: [], phrases: [] }]) {
@@ -89,6 +89,6 @@ test('support checks count as refusals, skipped calls are counted separately', (
     }
   }
   assert.deepEqual(counts(rows, 'BM25'), {
-    positives:2, negatives:2, rejected:2, missed:2, errors:0, wrong:0, skipped:2,
+    positives:4, negatives:4, rejected:4, missed:4, errors:0, wrong:0, skipped:6,
   })
 })

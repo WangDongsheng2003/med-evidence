@@ -27,7 +27,8 @@ def _score(result, names, relevant, phrases):
     if result["status"] == "answered":
         outcome = "answered" if relevant else "false_answer"
     elif reason in ("no_hits", "insufficient_evidence", "weak_overlap", "unsupported_intent",
-                   "missing_focus", "missing_value", "partial_evidence"):
+                   "missing_focus", "missing_value", "partial_evidence",
+                   "missing_attribute", "missing_relation"):
         outcome = "false_refusal" if relevant else "correct_refusal"
     else:
         # Neither malformed output nor an exhausted context budget is a valid refusal.

@@ -5,7 +5,7 @@ export function scoreAnswer(row, result, documents) {
   const positive = row.relevant.length > 0
   const refused = result.status === 'abstained' &&
     ['insufficient_evidence', 'no_hits', 'weak_overlap', 'unsupported_intent',
-      'missing_focus', 'missing_value', 'partial_evidence'].includes(result.reason)
+      'missing_focus', 'missing_value', 'partial_evidence', 'missing_attribute', 'missing_relation'].includes(result.reason)
   const outcome = result.status === 'answered' ? positive ? 'answered' : 'false_answer'
     : refused ? positive ? 'false_refusal' : 'correct_refusal' : 'error'
   const full = positive && row.relevant.every(page => pages.includes(page))
@@ -88,6 +88,8 @@ export function refusalReason(reason) {
   return ({
     missing_focus: '检索结果与主题相关，但没有覆盖问题中的一段关键信息。请核对文献范围，或用原文里的术语提问。',
     missing_value: '没有找到能核对的具体值。请检查资料是否只列出了字段名。',
+    missing_attribute: '原文未提供可核对的字段值。请确认资料是否写明了所问属性的具体内容。',
+    missing_relation: '没有找到能同时说明谁做了什么、涉及哪个对象的原文。请核对署名或出处。',
     unsupported_intent: '现有片段没有说明你询问的操作或服务。',
     weak_overlap: '问题和原文的共同用词不足，请尝试文献中的关键词。',
     insufficient_evidence: '模型没有选出足够的依据。',

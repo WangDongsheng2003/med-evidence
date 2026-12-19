@@ -238,7 +238,13 @@ def _decide(question, evidence, retrieved, generate, policies, parts=(), plan=No
         return {p: dict(**info, **result) for p in policies}
     if not any(supported_intent(question, item["text"]) for item in evidence):
         return {p: dict(**info, **_abstain("unsupported_intent")) for p in policies}
-    if reason := support.reason(question, evidence, parts):
+    # A successful follow-up lookup may supply a detail absent from the
+    # initial context. Only eligible candidates may participate in this check.
+    reason = support.reason(question, evidence, parts)
+    if plan and reason in ("missing_attribute", "missing_relation"):
+        additional = [group[0] for group in plan["groups"] if group]
+        reason = support.reason(question, [*evidence, *additional], parts)
+    if reason:
         return {p: dict(**info, **_abstain(reason)) for p in policies}
     messages = _messages(question, evidence)
     if generate is None:

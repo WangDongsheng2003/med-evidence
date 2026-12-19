@@ -119,6 +119,76 @@ def _parts_supported(parts, texts):
     return True
 
 
+# Only recognize explicit attribute requests. In particular, "number of X"
+# asks for a count and "which ... are listed" asks for choices, not an ID.
+_ATTRIBUTE = re.compile(
+    r"\b(?:what is|which is|what|which)\s+(?:the\s+)?"
+    r"([a-z][a-z-]*)\s+(number|code|identifier|id|family|name|license)"
+    r"(?!\s+of\b)(?=\s+(?:for|is|does|do|should|must|to)\b|[?;]|$)"
+)
+_ACTOR = re.compile(
+    r"\bwho ([a-z]+ed) (?:the |a |an )?"
+    r"([a-z-]+(?: [a-z-]+){0,3}?)(?= (?:of|on|in|for|at|from|and)\b|[?;,]|$)"
+)
+_ZH_ATTRIBUTE = re.compile(
+    r"([\u3400-\u9fff]{2}(?:编号|代码|名称|号码)|字体系列|房间号)"
+    r"\s*(?:是|为)?(?:什么|多少|哪一个|哪个|几号)"
+)
+_ZH_ACTOR = re.compile(r"([\u3400-\u9fff]{2})(?<!是)是?由谁(设计|编写|绘制|审核|批准|创建)")
+_PLACEHOLDER = (
+    r"(?:unknown|missing|unspecified|none|blank|n/?a|tbd|not|who|what|which|no|is|was|"
+    r"pending|unavailable|required|needed|optional|nobody|someone|unassigned|undetermined)\b"
+)
+
+
+def _attribute_proof(subject, field, texts):
+    # Keep label and value together. A different field's number, an empty
+    # placeholder or a distant topic mention must not supply the value.
+    label = rf"\b{subject}\s+{field}\b"
+    link = r"(?:[ \t]*[:=][ \t]*|[ \t]+(?:is|was|must be|shall be)[ \t]+)"
+    if field in ("number", "code", "identifier", "id"):
+        value = r"[a-z0-9][a-z0-9/-]*\b"
+        if field == "number":
+            value = r"(?=[a-z0-9/-]*\d)" + value
+            label = rf"\b{subject}(?:\s+number)?\b"
+            link = rf"(?:{link}|[ \t]+#?)"
+    else:
+        value = r"[a-z][\w-]*\b"
+    proof = re.compile(rf"{label}{link}(?!{_PLACEHOLDER}){value}")
+    return any(proof.search(t) for t in texts)
+
+
+def _actor_proof(action, target, texts):
+    # Anchor the verb to its object in active or passive voice. The final
+    # noun is required, while modifiers may be omitted in the source.
+    noun = target.split()[-1]
+    actor = rf"\b(?!{_PLACEHOLDER})[a-z][\w-]*"
+    obj = rf"(?:(?!(?:for|of|on|to|and|by|in)\b)[a-z-]+[ \t]+){{0,4}}{noun}\b"
+    proof = re.compile(rf"{actor}\s+{action}\s+{obj}|\b{noun}\s+(?:was |is )?{action}\s+by\s+{actor}")
+    return any(proof.search(t) for t in texts)
+
+
+def requested_detail(query, texts):
+    """Check explicit requests against individual normalized excerpts."""
+    for match in _ATTRIBUTE.finditer(query):
+        if match[1] in ("phone", "telephone", "fax") and match[2] == "number":
+            continue  # Already checked with the more specific phone pattern.
+        if not _attribute_proof(*match.groups(), texts):
+            return "missing_attribute"
+    for match in _ZH_ATTRIBUTE.finditer(query):
+        proof = rf"{match[1]}[ \t]*[:是为=][ \t]*(?!待定|不详|未知|暂无|没有|未|什么|多少|哪个)[a-z0-9\u3400-\u9fff]"
+        if not any(re.search(proof, t) for t in texts):
+            return "missing_attribute"
+    for match in _ACTOR.finditer(query):
+        if not _actor_proof(*match.groups(), texts):
+            return "missing_relation"
+    for match in _ZH_ACTOR.finditer(query):
+        proof = rf"{match[1]}(?:是)?由(?!谁|未知|待定)[a-z0-9\u3400-\u9fff]{{2,16}}{match[2]}"
+        if not any(re.search(proof, t) for t in texts):
+            return "missing_relation"
+    return None
+
+
 def reason(question, evidence, parts=()):
     """Return a refusal reason, or None if this lexical check is inconclusive."""
     if not evidence:
@@ -131,6 +201,8 @@ def reason(question, evidence, parts=()):
         # Never construct a value by joining two independent passages.
         if not any(re.search(proof, text) for text in texts):
             return "missing_value"
+    if detail := requested_detail(query, texts):
+        return detail
     words = set()
     for text in texts:
         words.update(_passage_terms(text))
