@@ -1,0 +1,38 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from med_evidence import evaluation, experiment, library, qa
+from med_evidence.index import search_index
+
+
+class ExperimentTests(unittest.TestCase):
+    def test_same_retrieval_is_reused_and_errors_stay_in_denominator(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        db = root / "study.sqlite3"
+        library.sync(db, Path("examples"))
+        source = json.loads(Path("examples/evaluation.json").read_text(encoding="utf-8"))
+        source["cases"] = [source["cases"][0], dict(query="xyz987654", relevant={})]
+        dataset = root / "dataset.json"
+        dataset.write_text(json.dumps(source))
+        calls = []
+
+        def search(conn, question, k):
+            calls.append(question)
+            return search_index(conn, question, k)
+
+        class Model:
+            def __call__(self, messages):
+                self.last_usage = dict(prompt_tokens=10, completion_tokens=1)
+                raise qa.GenerationError()
+
+        report = experiment.compare(db, dataset, {"BM25": search, "RRF": search}, Model(), 3)
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(report["local"]["BM25"]["errors"], 1)
+        self.assertEqual(report["local"]["RRF"]["correct_refusals"], 1)
+        self.assertEqual(report["local"]["BM25"]["total_tokens"], 11)
+        self.assertEqual(report["local"]["BM25"]["full_coverage_rate"], 0)
+        path = root / "report.json"
+        path.write_text(json.dumps(report))
+        self.assertEqual(evaluation.load_report(db, path)["cases"], report["cases"])

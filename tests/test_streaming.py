@@ -59,7 +59,8 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(quote), {"id", "text"})
         line = "[1] " + quote["text"]
 
-        async def mock_stream(key, data):
+        async def mock_stream(key, data, usage):
+            usage.update(prompt_tokens=24, completion_tokens=3)
             self.assertEqual(info["data"], data)
             yield "[1]"
 
@@ -68,6 +69,7 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
             events = frames(response)
             self.assertEqual([k for k, _ in events], ["status", "status", "delta", "done"])
             self.assertEqual(events[-1][1]["answer"], line)
+            self.assertEqual(events[-1][1]["stats"]["usage"]["prompt_tokens"], 24)
             self.assertNotIn("x" * 32, response.text)
             self.assertEqual((await self.history())[0]["answer"], line)
             self.assertFalse(await self.history(provider="local"))
@@ -89,7 +91,7 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_or_interrupted_never_saved(self):
         info = await self.preview()
         for suffix in ("[99]", "[1] 改写的原文。", "", "[]"):
-            async def broken(key, data):
+            async def broken(key, data, usage):
                 if suffix:
                     yield suffix
                 else:
@@ -123,6 +125,37 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
         for data in [start, packet("[]", "length"), packet("[]") + "data: [DONE]\n\n"]:
             with self.assertRaises(deepseek.CloudError):
                 await parse(data)
+
+    async def test_usage_on_last_frame_is_sanitized(self):
+        usage = {}
+        packet = dict(usage=dict(prompt_tokens=100, completion_tokens=8, prompt_cache_hit_tokens=40,
+                                 other="do not show"), choices=[dict(delta={"content": "[1]"}, finish_reason="stop")])
+        response = httpx.Response(200, text="data: " + json.dumps(packet) + "\n\ndata: [DONE]\n\n")
+        self.assertEqual([x async for x in deepseek.lines(response, usage)], ["[1]"])
+        self.assertEqual(usage, dict(prompt_tokens=100, completion_tokens=8, cached_tokens=40,
+                                     cny_range=[0.0000928, 0.0001856]))
+        self.assertEqual(deepseek.usage_stats({"prompt_tokens": True, "completion_tokens": 1}), {})
+        self.assertEqual(deepseek.usage_stats(dict(prompt_tokens=100, completion_tokens=8))["cny_range"],
+                         [0.000034, 0.000264])
+
+    async def test_optional_report_is_bound_to_its_index(self):
+        from med_evidence.evaluation import load_report
+        folder = Path("examples")
+        root = Path(self.enterContext(TemporaryDirectory()))
+        db, report = root / "demo.db", root / "report.json"
+        library.sync(db, folder)
+        meta = library.documents(db)
+        files = meta.pop("files")
+        docs = {row["document"]: row["sha256"] for row in files}
+        data = dict(version=1, documents=docs, settings=meta, k=3, cases=[{}],
+                    dataset="test", local={"test": 1}, retrieval={"test": 1})
+        report.write_text(json.dumps(data))
+        self.assertEqual(load_report(db, report)["dataset"], "test")
+        data["settings"]["overlap"] += 1
+        report.write_text(json.dumps(data))
+        with self.assertRaises(ValueError):
+            load_report(db, report)
+        self.assertEqual((await self.client.get("/qa/benchmark")).status_code, 404)
 
     async def test_numbered_items_across_overlapping_chunks(self):
         conn = self.enterContext(closing(sqlite3.connect(":memory:")))
@@ -158,7 +191,7 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
         info = await self.preview()
         excerpts = info["data"]["evidence"]
         self.assertGreaterEqual(len(excerpts), 2)
-        async def answer(key, data):
+        async def answer(key, data, usage):
             yield "[1,2]"
         with patch.object(deepseek, "stream", answer):
             events = frames(await self.stream(confirmation=info["confirmation"]))
@@ -166,7 +199,7 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
         expected = "\n".join(f"[{c['id']}] {c['text']}" for c in excerpts[:2])
         self.assertEqual(events[-1][1]["answer"], expected)
         self.assertEqual((await self.history())[0]["answer"], expected)
-        async def refuse(key, data):
+        async def refuse(key, data, usage):
             yield "[]"
         with patch.object(deepseek, "stream", refuse):
             preview = await self.preview()

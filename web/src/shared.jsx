@@ -100,6 +100,19 @@ const steps = {
   abstain: '拒答',
 }
 
+export function Usage({ stats }) {
+  if (!stats) return null
+  const { usage, ms, provider } = stats
+  const cost = usage?.cny_range
+  return <p className="small usage">
+    {(ms / 1000).toFixed(2)} 秒
+    {provider === 'offline' ? ' · 未调用模型' : usage
+      ? ' · 输入 ' + usage.prompt_tokens + ' / 输出 ' + usage.completion_tokens + ' tokens'
+      : ' · 未返回用量'}
+    {cost && <span> · 估算 ¥{cost[0].toFixed(7)}–{cost[1].toFixed(7)}，以账单为准</span>}
+  </p>
+}
+
 export function Answer({ data, open }) {
   return (
     <>
@@ -114,6 +127,7 @@ export function Answer({ data, open }) {
         </div>
       )}
       <div className="answer">{data.answer}</div>
+      <Usage stats={data.stats} />
       <div className="links">
         {data.citations?.map((c) => (
           <button className="link" key={c.id} onClick={() => open(c.evidence_id)}>

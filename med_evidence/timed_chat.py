@@ -24,7 +24,7 @@ def _serve(channel, path):
             except qa.GenerationError:
                 channel.send(("generation", None))
             else:
-                channel.send(("ok", result))
+                channel.send(("ok", result, model.last_usage))
 
 
 class TimedChat:
@@ -35,6 +35,7 @@ class TimedChat:
             raise ValueError("单次推理超时须大于 0 秒且不超过 600 秒")
         self.path = path
         self.seconds = seconds
+        self.last_usage = None
         self.process = None
 
     def _start(self):
@@ -69,6 +70,7 @@ class TimedChat:
         return self.complete(messages, qa._SCHEMA)
 
     def complete(self, messages, schema):
+        self.last_usage = None
         deadline = monotonic() + self.seconds
         try:
             if self.process is None:
@@ -76,7 +78,7 @@ class TimedChat:
             self.channel.send((messages, schema))
             if not self.channel.poll(max(0, deadline - monotonic())):
                 raise TimeoutError
-            status, value = self.channel.recv()
+            status, value, *stats = self.channel.recv()
             if status == "timeout" or monotonic() > deadline:
                 raise TimeoutError
         except TimeoutError:
@@ -92,4 +94,5 @@ class TimedChat:
             raise qa.ModelUnavailable
         if status != "ok":
             raise qa.GenerationError
+        self.last_usage = stats[0] if stats else None
         return value

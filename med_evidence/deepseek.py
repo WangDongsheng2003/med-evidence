@@ -89,7 +89,30 @@ def candidates(db, hits, question, budget=1600):
     return choices
 
 
-async def lines(response):
+def usage_stats(raw):
+    """Flash CNY range per million tokens, including both tariff periods.
+
+    https://api-docs.deepseek.com/zh-cn/quick_start/pricing
+    """
+    counts = qa.token_counts(raw)
+    if not counts:
+        return {}
+    prompt, output = counts["prompt_tokens"], counts["completion_tokens"]
+    hits = raw.get("prompt_cache_hit_tokens")
+    if hits is None and isinstance(raw.get("prompt_tokens_details"), dict):
+        hits = raw["prompt_tokens_details"].get("cached_tokens")
+    if type(hits) is int and 0 <= hits <= prompt:
+        counts["cached_tokens"] = hits
+        best = worst = hits * 0.02 + (prompt - hits)
+    else:
+        best, worst = prompt * 0.02, prompt
+    if MODEL == "deepseek-flash":
+        counts["cny_range"] = [round((best + output * 4) / 1e6, 8),
+                               round((worst + output * 4) * 2 / 1e6, 8)]
+    return counts
+
+
+async def lines(response, usage=None):
     """Parse OpenAI-style content deltas, including keepalives and split lines."""
     pending = ""
     stopped = False
@@ -107,6 +130,8 @@ async def lines(response):
                 yield pending.strip()
             return
         packet = json.loads(body, object_pairs_hook=qa._unique_object)
+        if usage is not None and packet.get("usage") is not None:
+            usage.update(usage_stats(packet["usage"]))
         if packet.get("choices") == [] and "usage" in packet:
             continue
         choice, = packet["choices"]
@@ -148,7 +173,7 @@ def _connection_message(error):
     return "工作台无法连接 api.deepseek.com，请检查本机网络是否允许直连。"
 
 
-async def stream(key, data):
+async def stream(key, data, usage=None):
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(45, connect=10), trust_env=False,
                                      follow_redirects=False) as client:
@@ -159,7 +184,7 @@ async def stream(key, data):
             ) as response:
                 if response.status_code != 200:
                     raise CloudError(ERRORS.get(response.status_code, "DeepSeek 服务暂不可用。"))
-                async for line in lines(response):
+                async for line in lines(response, usage):
                     yield line
     except (httpx.TimeoutException, asyncio.TimeoutError):
         raise CloudError("DeepSeek 请求超时，本轮未保存。") from None

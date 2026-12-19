@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ScanLine, MessagesSquare, BookOpenText, CircleHelp, ShieldCheck, Files } from 'lucide-react'
 import Documents from './Documents'
+import Benchmark from './Benchmark'
 import { Chat, Library } from './Knowledge'
 import Measure from './Measure'
 import { Modal, Evidence } from './shared'
@@ -14,6 +15,7 @@ const pages = [
   ['chat', '智能问答', MessagesSquare, Chat],
   ['library', '知识检索', BookOpenText, Library],
   ['documents', '文献管理', Files, Documents],
+  ['benchmark', '评测', ShieldCheck, Benchmark],
 ]
 function tab() {
   const key = location.hash.slice(1)
@@ -31,7 +33,7 @@ function App() {
   const [scope, setScope] = useState({ collection: '', source: '' })
   const [revision, setRevision] = useState(0)
   const managed = !!health?.managed
-  const enabled = pages.filter(([key]) => key !== 'documents' || managed)
+  const enabled = pages.filter(([key]) => key === 'benchmark' ? health?.benchmark : key !== 'documents' || managed)
   async function refresh() {
     try {
       const data = await request('/documents')
@@ -119,6 +121,7 @@ function App() {
         </div>
       </header>
       <main className="wrap">
+        {page === 'benchmark' && !health?.benchmark && <p className="pad">{health === undefined ? '正在连接…' : '当前服务未加载评测报告。'}</p>}
         {page === 'documents' && !managed && <p className="pad">{health === undefined ? '正在连接…' : '当前服务未启用文献管理。'}</p>}
         {enabled.map(
           ([key, , , Component]) =>
@@ -126,7 +129,7 @@ function App() {
               <div key={key} hidden={page !== key}>
                 <Component open={setId} managed={managed} catalog={catalog} refresh={refresh}
                   catalogError={catalogError} scope={scope} setScope={setScope} narrow={narrow}
-                  key={key === 'library' ? revision : key} />
+                  key={key === 'library' || key === 'benchmark' ? revision : key} />
               </div>
             ),
         )}

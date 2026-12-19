@@ -2,6 +2,7 @@
 import asyncio
 import json
 import re
+from time import perf_counter
 from typing import Literal
 
 from fastapi import HTTPException, Request
@@ -80,18 +81,26 @@ def mount_qa(app, db, worker, model_slot, search, retries):
         data, _, binding = prepared
         return dict(data=data, confirmation=binding, model=deepseek.MODEL)
 
-    def local(body, question, scoped):
+    def local(body, question, scoped, usage):
+        def complete(messages, schema=qa._SCHEMA):
+            value = worker.complete(messages, schema)
+            for field, count in (qa.token_counts(worker.last_usage) or {}).items():
+                usage[field] = usage.get(field, 0) + count
+            return value
+
         with model_slot():
             if body.session:
-                return agent.run(db, question, worker.complete, search=scoped, plan=True,
+                return agent.run(db, question, complete, search=scoped, plan=True,
                                  k=body.k, retries=retries)
-            return qa.ask(db, question, generate=worker, search=scoped, k=body.k)
+            return qa.ask(db, question, generate=complete, search=scoped, k=body.k)
 
     @app.post("/qa/stream")
     async def answer(body: Scope, request: Request):
         scoped = restrict(search, body.collection, body.source)
 
         async def events():
+            start = perf_counter()
+            usage = {}
             try:
                 yield _event("status", text="正在本机检索原文")
                 state, result, prepared = await asyncio.to_thread(_prepare, db, body, scoped)
@@ -107,7 +116,7 @@ def mount_qa(app, db, worker, model_slot, search, retries):
                     yield _event("status", text="等待 DeepSeek 选句，逐条核对原文")
                     seen, selected, refused = {}, [], False
                     async with asyncio.timeout(90):
-                        async for line in deepseek.stream(key, data):
+                        async for line in deepseek.stream(key, data, usage):
                             items = deepseek.selection(line, evidence, seen)
                             if not items and not selected and not refused:
                                 refused = True
@@ -127,7 +136,7 @@ def mount_qa(app, db, worker, model_slot, search, retries):
                         dict(tool="search"), dict(tool="answer", accepted=list(seen))])
                 elif prepared:
                     yield _event("status", text="本地模型正在核对引用")
-                    result = await asyncio.to_thread(local, body, state.get("effective", body.question), scoped)
+                    result = await asyncio.to_thread(local, body, state.get("effective", body.question), scoped, usage)
                 if await request.is_disconnected():
                     return
                 if state:
@@ -136,6 +145,9 @@ def mount_qa(app, db, worker, model_slot, search, retries):
                     result = await asyncio.to_thread(sessions.finish, result, **state)
                     result["session"] = body.session
                 result.pop("extracts", None)
+                result["stats"] = dict(ms=round(1000 * (perf_counter() - start), 2),
+                                       provider=body.provider if prepared else "offline",
+                                       usage=usage or None)
                 yield _event("done", **result)
             except deepseek.CloudError as exc:
                 yield _event("error", text=str(exc))

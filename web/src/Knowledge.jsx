@@ -137,7 +137,7 @@ export function Library({ open, managed, catalog, scope, setScope, catalogError 
   )
 }
 
-function Consent({ preview, close, confirm, saved }) {
+export function Consent({ preview, close, confirm, saved, remember = true }) {
   const input = useRef()
   return (
     <Modal title="确认发送至 DeepSeek" close={close}>
@@ -154,7 +154,7 @@ function Consent({ preview, close, confirm, saved }) {
           <input ref={input} type="password" required autoComplete="off" spellCheck={false}
             defaultValue={saved} pattern="[a-zA-Z0-9_\-]{16,160}" placeholder="只在本页临时使用" />
         </label>
-        <p className="small">密钥仅用于鉴权，刷新页面或切回本地模型即可清除。多轮问题保存在本机。</p>
+        <p className="small">{remember ? '密钥仅用于鉴权，刷新页面或切回本地模型即可清除。多轮问题保存在本机。' : '本次只评测这一题，密钥用后即清除。参考页和评测标注留在本机。'}</p>
         <div className="row">
           <button type="button" className="quiet" onClick={close}>取消</button>
           <button className="primary">确认并发送</button>

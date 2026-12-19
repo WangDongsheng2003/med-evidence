@@ -1,0 +1,163 @@
+import { useEffect, useRef, useState } from 'react'
+import { ChevronRight, Download, Search, ListChecks, X } from 'lucide-react'
+import { Consent } from './Knowledge'
+import { Answer, Busy, Notice } from './shared'
+import { request, streamQA } from './client'
+import { scoreAnswer, verdict } from './scoring'
+import './benchmark.css'
+
+const pct = n => n == null ? '—' : (n * 100).toFixed(1).replace(/\.0$/, '') + '%'
+const seconds = ms => (ms / 1000).toFixed(2) + ' 秒'
+const names = { BM25: 'BM25 关键词', Vector: '向量检索', RRF: 'RRF 混合检索', 'RRF+Rerank': '混合检索 + 重排' }
+
+function Tables({ data, positives }) {
+  return <div className="evalTables">
+    <section className="card">
+      <h2><Search />检索表现 <small>前 {data.k} 个片段 · {positives} 道有依据题</small></h2>
+      <div className="tableScroll"><table>
+        <thead><tr><th>方案</th><th>页召回率</th><th>短语齐全</th><th>MRR</th><th>中位耗时</th></tr></thead>
+        <tbody>{Object.entries(data.retrieval).map(([method, m]) =>
+          <tr key={method}><th>{names[method] || method}</th><td>{pct(m.recall)}</td><td>{pct(m.phrases)}</td>
+            <td>{m.rr.toFixed(3)}</td><td>{m.median_ms.toFixed(1)} ms</td></tr>)}</tbody>
+      </table></div>
+    </section>
+    <section className="card">
+      <h2><ListChecks />本地问答 <small>单轮 · 严格模式</small></h2>
+      <div className="tableScroll"><table>
+        <thead><tr><th>检索方案</th><th>引用页齐全</th><th>短语齐全</th><th>误答</th><th>异常</th></tr></thead>
+        <tbody>{Object.entries(data.local).map(([method, m]) =>
+          <tr key={method}><th>{method}</th><td>{pct(m.full_coverage_rate)}</td><td>{pct(m.all_phrases_rate)}</td>
+            <td className={m.false_answers ? 'warn' : ''}>{m.false_answers}</td><td>{m.errors}</td></tr>)}</tbody>
+      </table></div>
+      <div className="evalMeta">{Object.entries(data.local).map(([method, m]) =>
+        <p key={method}><b>{method}</b> 中位 {seconds(m.median_ms)} · 共 {m.total_tokens.toLocaleString()} tokens</p>)}</div>
+    </section>
+  </div>
+}
+
+function Badge({ score }) {
+  const good = score && (score.outcome === 'correct_refusal' || (score.full_coverage && score.all_phrases))
+  return <span className={'evalTag ' + (!score ? '' : good ? 'pass' : 'fail')}>{verdict(score)}</span>
+}
+
+function Details({ row, open, cloud }) {
+  return <div className="evalDetail">
+    <div className="evalRefs">
+      <div><strong>标注依据</strong>
+        <p>{row.relevant.join('、') || '库外问题，应拒答'}</p>
+        {row.phrases.length > 0 && <p>关键短语　{row.phrases.join(' · ')}</p>}
+      </div>
+      {Object.entries(row.scores).map(([name, item]) =>
+        <div key={name}><strong>{name} · {seconds(item.ms)}</strong>
+          <p>{item.cited.join('、') || item.reason || '无引用'}</p>
+          {item.missing_phrases?.length > 0 && <p className="warn">缺少　{item.missing_phrases.join(' · ')}</p>}
+          <div className="links">{item.evidence_ids.map((id, i) =>
+            <button key={id} className="link" onClick={() => open(id)}>原文 {i+1} ↗</button>)}</div>
+        </div>)}
+    </div>
+    <details><summary>查看四种方案的检索排名</summary>
+      {Object.entries(row.ranked).map(([name, pages]) =>
+        <p key={name}><b>{name}</b>　{pages.join(' → ') || '无候选'}</p>)}
+    </details>
+    {cloud && <div className="evalCloud"><strong>DeepSeek 路径 · {verdict(cloud.score)}</strong>
+      <Answer data={cloud.result} open={open} /></div>}
+  </div>
+}
+
+export default function Benchmark({ open }) {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  const [active, setActive] = useState(null)
+  const [cloud, setCloud] = useState({})
+  const [preview, setPreview] = useState(null)
+  const [busy, setBusy] = useState('')
+  const [filter, setFilter] = useState('all')
+  const job = useRef()
+  useEffect(() => {
+    request('/qa/benchmark').then(setData).catch(e => setError(e.message))
+    return () => job.current?.abort()
+  }, [])
+  if (!data) return error ? <Notice text={error} /> : <Busy text="正在载入评测报告" />
+  const positives = data.cases.filter(row => row.relevant.length).length
+  const completed = Object.keys(cloud).length
+  async function run(index, key = '') {
+    if (busy) return
+    const row = data.cases[index]
+    const body = { provider: 'deepseek', question: row.query, k: data.k }
+    setError('')
+    setActive(index)
+    setBusy('正在本机检索')
+    try {
+      if (!preview) {
+        const info = await request('/qa/preview', body, 'POST')
+        if (!info.offline) {
+          setPreview({ index, info })
+          return
+        }
+      } else {
+        body.confirmation = preview.info.confirmation
+        setPreview(null)
+      }
+      job.current = new AbortController()
+      const result = await streamQA(body, key, job.current.signal, (kind, text) => {
+        if (kind === 'status') setBusy(text)
+      })
+      const score = scoreAnswer(row, result, data.documents)
+      setCloud(prev => ({ ...prev, [index]: { score, result } }))
+    } catch (e) {
+      setError(e.name === 'AbortError' ? '已停止接收。' : e.message)
+    } finally {
+      job.current = null
+      setBusy('')
+    }
+  }
+  function download() {
+    const scores = data.cases.map((_, i) => ({ number: i+1, score: cloud[i]?.score ?? null }))
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ dataset: data.dataset, scores }, null, 2)],
+      { type: 'application/json' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'evaluation-' + data.dataset.slice(0, 8) + '.json'
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+  return <div className="evaluation">
+    <div className="intro">
+      <div><h1>问答评测</h1>
+        <p>{Object.keys(data.documents).length} 份文献 · {positives} 道有依据题 · {data.cases.length - positives} 道库外题</p></div>
+      <button className="secondary" disabled={!completed} onClick={download}><Download />导出对照结果 ({completed})</button>
+    </div>
+    <Tables data={data} positives={positives} />
+    <p className="evalNote">页召回率按每题命中的参考页比例取平均。MRR 衡量第一条相关结果的排名。短语齐全仅表示命中标注文字，仍需核对上下文。</p>
+    <section className="card evalCases">
+      <div className="row"><h2>逐题核对</h2>
+        <select aria-label="筛选题目" disabled={!!busy} value={filter} onChange={e => setFilter(e.target.value)}>
+          <option value="all">全部题目</option><option value="in">有依据题</option>
+          <option value="out">库外题</option><option value="diff">两种本地结果不同</option>
+        </select>
+      </div>
+      <p className="small">展开题目查看原文。DeepSeek 使用 BM25 逐题预览，确认后才发送。无候选时本机直接拒答。结果仅保留在当前页面，刷新前请导出。</p>
+      <div className="evalLine evalHead"><span>问题</span><span>BM25</span><span>RRF</span><span>DeepSeek</span><span>操作</span></div>
+      {data.cases.map((row, i) => {
+        if ((filter === 'out' && row.relevant.length) || (filter === 'in' && !row.relevant.length) ||
+          (filter === 'diff' && verdict(row.scores.BM25) === verdict(row.scores.RRF))) return null
+        return <article key={i}>
+          <div className="evalLine">
+            <button className="evalQuestion" aria-expanded={active === i} disabled={!!busy}
+              onClick={() => { setActive(active === i ? null : i); setError('') }}>
+              <ChevronRight /><small>{String(i+1).padStart(2, '0')}</small>{row.query}</button>
+            <Badge score={row.scores.BM25} /><Badge score={row.scores.RRF} /><Badge score={cloud[i]?.score} />
+            <button className="link" disabled={!!busy} onClick={() => run(i)}>{cloud[i] ? '再测' : '预览'} ↗</button>
+          </div>
+          {active === i && <>
+            {busy && <div className="row"><Busy text={busy} />{job.current && <button onClick={() => job.current.abort()}><X />停止接收</button>}</div>}
+            <Notice text={error} />
+            <Details row={row} open={open} cloud={cloud[i]} />
+          </>}
+        </article>
+      })}
+    </section>
+    {preview && <Consent preview={preview.info} close={() => setPreview(null)} saved="" remember={false}
+      confirm={key => run(preview.index, key)} />}
+  </div>
+}

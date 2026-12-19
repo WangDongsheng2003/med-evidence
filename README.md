@@ -439,6 +439,23 @@ python -m med_evidence serve --db local/papers.sqlite3 --manage-dir local/papers
 3. 本地模型通过 SSE 返回进度和最终结果。云端模式在本机补查同页相邻重叠片段，按句末标点和带圈编号分条，对通过词项检查的原句分配编号。云端只选编号，服务核对后从本机取出对应文字，追问还需核对前文。只把正常完成的多轮结果写入本机会话，断流时舍弃临时摘录。停止接收无法撤回已经发出的内容和费用。
 4. `GET /qa/history` 根据范围、模型和会话名回读历史。引用按证据编号与文本位置还原。核对原句只能检查文字来源，无法证明结论成立。表格、跨段条件、缩写和跨语言提问都可能造成遗漏或误判。
 
+### 在工作台逐题比较检索和回答
+
+准备好本地编码器、重排模型和 GGUF 后，用独立的示例索引运行以下命令。模型目录分别是 `local/encoder`、`local/reranker`、`local/generator/model.gguf`。先安装上文的 PDF、向量、问答和 API 依赖并构建网页。报告文件名须未被占用。
+
+```powershell
+python -m med_evidence sync examples --db local/study.sqlite3
+python -m med_evidence embed --db local/study.sqlite3 --model-dir local/encoder
+python -m med_evidence.experiment examples/evaluation.json --db local/study.sqlite3 --out local/study.json
+python -m med_evidence serve --db local/study.sqlite3 --manage-dir examples --evaluation-report local/study.json
+```
+
+进入工作台的“评测”页。离线运行四种检索，每路融合候选取 10 条，最后保留 3 个片段，原文预算为 1600 字符。用同一个本地指令模型分别读取 BM25 与 RRF 的候选。页召回按题平均，短语按空白归一化后逐字匹配。没有标注短语的题不参与短语齐全率。模型生成错误单列并保留在对应分母中。中位耗时受模型冷启动、运行顺序和机器负载影响。
+
+逐题展开可回读引用。DeepSeek 路径单独使用 BM25 和本机候选原句，预览后按题确认，可能产生费用。模型只接收问题与候选，不接收标注。导出文件包含题集摘要、题号和该页的对照结果，不含密钥和原句。刷新前请导出。命中页和短语都不代表答案正确。
+
+用量来自推理服务的实际回传。DeepSeek Flash 的人民币估算区间涵盖两档费率，缓存命中未知时按可能的上下限估算。费率变动后请按[官方价格表](https://api-docs.deepseek.com/zh-cn/quick_start/pricing)核对。未返回用量或中断的请求不显示费用，实际以服务账单为准。报告包含问题、标注与文件名，仅在本机使用。更换资料或切分参数后请重新评测。
+
 ## 本地 FastAPI 服务
 
 在仓库根目录用单独的示例索引启动服务。默认仅监听本机回环地址，按 Ctrl+C 停止。

@@ -64,7 +64,7 @@ def _result(data):
     return data
 
 
-def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=1, catalog=None):
+def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=1, catalog=None, report=None):
     worker = TimedChat(llm, timeout)
     generation = Lock()
     decoding = Lock()
@@ -113,6 +113,8 @@ def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=
         status = dict(status="ok", index_present=db.is_file(), model_present=llm.is_file())
         if catalog is not None:
             status["managed"] = True
+            if report is not None:
+                status["benchmark"] = True
         return status
 
     @app.post("/search", summary="检索手册片段")
@@ -193,6 +195,16 @@ def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=
         from .streaming import mount_qa
         mount(app, catalog)
         mount_qa(app, db, worker, model_slot, search, retries)
+        if report is not None:
+            from .evaluation import load_report
+
+            @app.get("/qa/benchmark")
+            def benchmark():
+                try:
+                    data = load_report(db, report)
+                except (ValueError, KeyError, TypeError, OSError) as exc:
+                    raise HTTPException(409, "评测报告失效或文献已变更，请用当前索引重新评测。") from exc
+                return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
     # Register last so the optional workbench never masks API routes.
     web = Path(__file__).with_name("_web")

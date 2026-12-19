@@ -1,0 +1,61 @@
+.evaluation {font-variant-numeric:tabular-nums}
+.evalTables,.evalRefs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.evalTables h2,.evalCases>.row {padding:19px 21px}
+.evalTables h2 svg,.evalQuestion small {color:var(--teal)}
+.evalTables small {font-weight:400;color:var(--muted);margin-left:auto;font-size:12px}
+.tableScroll {overflow-x:auto}
+.evalTables table {width:100%;text-align:right;border-collapse:collapse;font-size:13px;white-space:nowrap}
+.evalTables th,.evalTables td {padding:11px;font-weight:500}
+.evalTables th:first-child {text-align:left;padding-left:21px}
+.evalTables th:last-child,.evalTables td:last-child {padding-right:21px}
+.evalTables thead,.evalHead {background:#f5f9fa;color:#56707e;font-size:13px}
+.evalTables tbody tr+tr {border-top:1px solid #eef2f4}
+.evalTables tbody th {font-weight:600}
+.evalMeta {padding:10px 21px;font-size:13px;color:var(--muted);line-height:1.9}
+.evalMeta b {display:inline-block;min-width:48px;color:#3c5967}
+.evalNote,.usage {color:var(--muted);font-size:13px;line-height:1.6}
+.usage {margin:6px 0 8px}
+.evalNote {margin:14px 2px 23px}
+.evalCases>.small {margin:0 21px 16px;line-height:1.65}
+.evalCases>.row {padding-bottom:10px}
+.evalCases select {font-size:13px;max-width:55%}
+.evalLine {display:grid;grid-template-columns:minmax(0,1fr) repeat(3,94px) 58px;gap:10px;align-items:center;padding:11px 20px;text-align:center}
+.evalHead span:first-child {text-align:left;padding-left:22px}
+.evalCases article {border-top:1px solid #edf2f4}
+.evalCases article:hover .evalLine {background:#f8fbfb}
+.evalQuestion {font-size:14px;text-align:left;line-height:1.55;padding:4px 0;gap:12px}
+.evalQuestion svg {width:15px;color:#718892}
+.evalQuestion[aria-expanded=true] svg {transform:rotate(90deg)}
+.evalQuestion small {font-weight:700;font-size:12px}
+.evalTag {color:var(--muted);justify-self:center;font-size:12px;padding:5px 9px;border-radius:6px;white-space:nowrap}
+.evalTag.pass {color:#076c5b;background:#e4f6f0}
+.evalTag.fail {color:#935223;background:#fff1df}
+.evaluation .warn {color:#b64a28}
+.evalLine .link {justify-self:center}
+.evalDetail {background:#f6f9fa;padding:18px 24px;line-height:1.65;overflow-wrap:anywhere;font-size:13px}
+.evalRefs {grid-template-columns:repeat(3,minmax(0,1fr))}
+.evalRefs>div {border-left:2px solid #bad8d7;padding-left:12px}
+.evalDetail p {margin-top:6px}
+.evalDetail summary {margin-top:16px;color:var(--teal);cursor:pointer}
+.evalCloud {border-top:1px solid var(--line);padding:14px 0 0;margin-top:14px}
+@media(max-width:1120px){
+  .evalTables {grid-template-columns:1fr}
+  .managed nav a {white-space:nowrap}
+}
+@media(max-width:780px){
+  .evalRefs {grid-template-columns:1fr}
+  .evalLine {grid-template-columns:repeat(3,minmax(0,1fr)) 48px;gap:6px;padding:10px 12px}
+  .evalHead span:first-child {display:none}
+  .evalQuestion {grid-column:1/-1;gap:5px}
+  .evalTag {padding:4px}
+  .evalTables h2 {flex-wrap:wrap}
+  .evalTables h2,.evalCases>.row {padding:15px}
+  .evalTables th,.evalTables td {padding:9px 6px;font-size:12px}
+  .evalCases>.small {margin:0 15px 15px}
+  .evalDetail {padding:16px}
+  .evaluation .intro {align-items:start;flex-wrap:wrap}
+}
+@media(max-width:430px){
+  .managed nav {overflow-x:auto}
+  .managed nav a {font-size:12px;flex-shrink:0}
+}

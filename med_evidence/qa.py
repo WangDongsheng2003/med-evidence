@@ -42,6 +42,7 @@ class LocalChat:
     def __init__(self, path: Path):
         self.path = path
         self.model = None
+        self.last_usage = None
         # Prefer the system C++ runtime before other native libraries load a bundled copy.
         if sys.platform == "win32":
             import ctypes
@@ -67,6 +68,7 @@ class LocalChat:
         return self.complete(messages, _SCHEMA)
 
     def complete(self, messages, schema):
+        self.last_usage = None
         if self.model is None:
             self.model = self._load()
         try:
@@ -74,6 +76,7 @@ class LocalChat:
                 messages=messages, temperature=0, max_tokens=128,
                 response_format={"type": "json_object", "schema": schema},
             )
+            self.last_usage = token_counts(response.get("usage"))
             choice = response["choices"][0]
             if choice["finish_reason"] != "stop":
                 raise RuntimeError("模型输出不完整")
@@ -82,6 +85,16 @@ class LocalChat:
             raise
         except Exception as exc:
             raise GenerationError("生成失败或输出未完成，请检查模型并尝试减小 --context-chars") from exc
+
+
+def token_counts(usage):
+    """Only return measured token counts. Never guess from character length."""
+    keys = ("prompt_tokens", "completion_tokens")
+    if not isinstance(usage, dict) or any(
+        type(usage.get(key)) is not int or not 0 <= usage[key] <= 10**9 for key in keys
+    ):
+        return None
+    return {key: usage[key] for key in keys}
 
 
 def _context(db, question, search, k, budget):

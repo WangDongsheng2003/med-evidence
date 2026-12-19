@@ -24,6 +24,7 @@ def main():
     serve.add_argument("--port", type=int, default=8000, help="本地端口，默认 8000")
     serve.add_argument("--manage-dir", type=Path, help="启用本机文献管理，目录必须与索引一致")
     serve.add_argument("--catalog-seed", type=Path, help="按文件摘要初始化文献元数据的 JSON")
+    serve.add_argument("--evaluation-report", type=Path, help="在文献管理模式下展示本机评测报告")
     serve.add_argument("--update-encoder", type=Path, help="BM25 模式下同步维护本地向量的模型目录")
     serve.add_argument("--llm", type=Path, default=Path("local/generator/model.gguf"))
     serve.add_argument("--model-timeout", type=float, default=60, help="单次推理超时秒数，默认 60")
@@ -146,6 +147,8 @@ def main():
                     retrieve = HybridSearch(vector, args.candidates, one_per_page=args.one_per_page,
                                             reranker=reranker)
         if args.action == "serve":
+            if args.evaluation_report and args.model_dir:
+                parser.error("逐题对照使用 BM25，请勿同时指定 --model-dir")
             if not 1 <= args.port <= 65535:
                 parser.error("端口必须为 1 到 65535 的整数")
             try:
@@ -159,10 +162,10 @@ def main():
                 encoder = vector.encoder if args.model_dir else (
                     LocalEncoder(args.update_encoder) if args.update_encoder else None)
                 catalog = Catalog(args.db, args.manage_dir, seed=args.catalog_seed, encoder=encoder)
-            elif args.catalog_seed or args.update_encoder:
+            elif args.catalog_seed or args.update_encoder or args.evaluation_report:
                 parser.error("请先指定 --manage-dir")
             app = create_app(args.db, args.llm, search=retrieve, timeout=args.model_timeout,
-                             retries=args.retries, catalog=catalog)
+                             retries=args.retries, catalog=catalog, report=args.evaluation_report)
             uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False)
             return
         if args.action == "agent":

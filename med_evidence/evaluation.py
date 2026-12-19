@@ -71,6 +71,19 @@ def _dataset(db, dataset, k):
     return dict(k=k, **_settings(db), documents=documents), names, cases
 
 
+def load_report(path: Path, report: Path) -> dict:
+    """A trusted, server-configured report is usable only with its original index."""
+    data = json.loads(report.read_text(encoding="utf-8-sig"))
+    with _snapshot(path) as db:
+        _validate_documents(db, data["documents"])
+        if data["settings"] != _settings(db) or data["version"] != 1:
+            raise ValueError("评测配置不一致")
+    if not data["cases"] or not data["retrieval"] or not data["local"]:
+        raise ValueError("缺少评测数据")
+    return {field: data[field] for field in
+            ("dataset", "documents", "k", "retrieval", "local", "cases")}
+
+
 def evaluate(path: Path, dataset: Path, k: int = 3, *, search=search_index) -> dict:
     results = []
     with _snapshot(path) as db:
