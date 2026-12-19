@@ -114,6 +114,18 @@ export function Usage({ stats }) {
   </p>
 }
 
+export function Supplementary({ items, open }) {
+  if (!items?.length) return null
+  return <details className="supplementary">
+    <summary>补充来源（{items.length} 个片段）</summary>
+    <p>这些页命中的问题词已由主引用覆盖，仍可能包含其他信息。</p>
+    <div className="links">{items.map(item =>
+      <button key={item.evidence_id} className="link" onClick={() => open(item.evidence_id)}>
+        [{item.id}] {item.sources.join(' · ')} · 第 {item.page} 页 <ArrowUpRight />
+      </button>)}</div>
+  </details>
+}
+
 export function Answer({ data, open }) {
   return (
     <>
@@ -140,6 +152,7 @@ export function Answer({ data, open }) {
           </button>
         ))}
       </div>
+      <Supplementary items={data.supplementary} open={open} />
     </>
   )
 }

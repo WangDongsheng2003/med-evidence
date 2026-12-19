@@ -68,6 +68,36 @@ def _uncovered(question, words):
     return False
 
 
+def _passage_terms(text):
+    # Treat PDF whitespace between Han characters as a layout break only.
+    return terms(re.sub(r"(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])", "", text))
+
+
+def secondary_ids(question, citations):
+    """Fold pages whose question terms are all present on stronger pages."""
+    wanted = set(terms(_ZH_BREAK.sub(" ", _normalize(question)))) - _EN_FILLER
+    pages = {}
+    for item in citations:
+        page = (item["sha256"], item["page"])
+        matches = wanted.intersection(_passage_terms(_normalize(item["text"])))
+        pages.setdefault(page, set()).update(matches)
+    best = max(map(len, pages.values()), default=0)
+    if best < 3:
+        return set()
+    # Process equal scores as a group. Ties cannot suppress one another.
+    # Only retained pages may cover a weaker page's terms.
+    covered, folded = set(), set()
+    for score in sorted({len(words) for words in pages.values()}, reverse=True):
+        level = {key: words for key, words in pages.items() if len(words) == score}
+        for key, words in level.items():
+            if score <= best - 2 and words <= covered:
+                folded.add(key)
+        for key, words in level.items():
+            if key not in folded:
+                covered.update(words)
+    return {c["id"] for c in citations if (c["sha256"], c["page"]) in folded}
+
+
 def reason(question, evidence):
     """Return a refusal reason, or None if this lexical check is inconclusive."""
     if not evidence:
@@ -80,10 +110,9 @@ def reason(question, evidence):
         # Never construct a value by joining two independent passages.
         if not any(re.search(proof, text) for text in texts):
             return "missing_value"
-    # Treat PDF whitespace between Han characters as a layout break only.
     words = set()
     for text in texts:
-        words.update(terms(re.sub(r"(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])", "", text)))
+        words.update(_passage_terms(text))
     if words.intersection({"mm", "cm", "kg", "mg", "ml", "mhz", "hz", "mm2", "cm2"}):
         words.update({"unit", "units"})
     if _uncovered(query, words):

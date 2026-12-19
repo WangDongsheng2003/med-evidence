@@ -35,6 +35,10 @@ class AskRequest(SearchRequest):
     context_chars: int = Field(default=1600, ge=1, le=4096)
 
 
+class SingleAskRequest(AskRequest):
+    focus: bool = False
+
+
 class AgentRequest(AskRequest):
     model_config = ConfigDict(json_schema_extra={"examples": [
         {"question": "像素间距缺失时保留什么？", "session": "demo", "k": 3}
@@ -132,7 +136,7 @@ def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=
             raise HTTPException(404, "引用不存在或已过期") from exc
 
     @app.post("/ask", summary="根据原文回答一个问题")
-    def ask(body: AskRequest):
+    def ask(body: SingleAskRequest):
         with model_slot():
             try:
                 return qa.ask(db, generate=worker, search=search, **body.model_dump())

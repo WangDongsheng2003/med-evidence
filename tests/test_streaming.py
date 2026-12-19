@@ -60,6 +60,15 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(schema, qa.selection_schema(messages))
         self.assertEqual(schema["properties"]["sources"]["items"]["enum"], [1])
 
+    async def test_local_focus_keeps_supplementary_evidence_links(self):
+        with patch("med_evidence.api.TimedChat.complete", return_value='{"sources":[2,1]}') as call:
+            events = frames(await self.stream(provider="local", session=None, k=2))
+        event, result = events[-1]
+        self.assertEqual(event, "done")
+        self.assertEqual([c["page"] for c in result["citations"]], [2])
+        self.assertEqual([c["page"] for c in result["supplementary"]], [1])
+        call.assert_called_once()
+
     async def test_preview_and_replay(self):
         info = await self.preview()
         self.assertEqual(set(info["data"]), {"question", "evidence"})

@@ -94,7 +94,7 @@ def mount_qa(app, db, worker, model_slot, search, retries):
             if body.session:
                 return agent.run(db, question, complete, search=scoped, plan=True,
                                  k=body.k, retries=retries)
-            return qa.ask(db, question, generate=complete, search=scoped, k=body.k)
+            return qa.ask(db, question, generate=complete, search=scoped, k=body.k, focus=True)
 
     @app.post("/qa/stream")
     async def answer(body: Scope, request: Request):

@@ -244,10 +244,28 @@ def _decide(question, evidence, retrieved, generate, policies):
     return {p: dict(**info, **_validate(raw, evidence, question, p)) for p in policies}
 
 
+def focus_answer(question, result, policy="strict"):
+    """Keep supplementary links separate from the primary extractive answer."""
+    if result["status"] != "answered" or len(result["citations"]) < 2:
+        return result
+    citations = result["citations"]
+    folded = support.secondary_ids(question, citations)
+    if not folded:
+        return result
+    keep = [item["id"] for item in citations if item["id"] not in folded]
+    primary = review(question, _extract(keep, citations, question, policy))
+    if primary["status"] != "answered":
+        return result
+    links = [{key: item[key] for key in ("id", "evidence_id", "page", "sources")}
+             for item in citations if item["id"] in folded]
+    return dict(result, **primary, supplementary=links)
+
+
 def ask(path: Path, question: str, generate, *, k=3, search=search_index, context_chars=1600,
-        policy="strict"):
+        policy="strict", focus=False):
     if policy not in POLICIES:
         raise ValueError("未知的拒答策略")
     with _snapshot(path) as db:
         evidence, retrieved = _context(db, question, search, k, context_chars)
-    return _decide(question, evidence, retrieved, generate, [policy])[policy]
+    result = _decide(question, evidence, retrieved, generate, [policy])[policy]
+    return focus_answer(question, result, policy) if focus else result

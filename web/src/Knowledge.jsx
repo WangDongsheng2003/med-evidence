@@ -273,7 +273,7 @@ function Conversation({ open, managed, provider, setProvider, docs, scope, setFi
             if (event === 'delta') setPartial((prev) => prev + text + '\n')
             if (event === 'status') setLoading(text)
           })
-        : await request('/' + mode, multi ? { question, session, plan: true } : { question })
+        : await request('/' + mode, multi ? { question, session, plan: true } : { question, focus: true })
       const append = multi ? setTurns : setSingle
       append((list) => [...list, { ...data, question }].slice(-20))
     } catch (e) {

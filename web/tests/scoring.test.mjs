@@ -1,10 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { baselineChange, counts, refusalReason, scoreAnswer, verdict } from '../src/scoring.js'
+import { baselineChange, counts, foldedReference, refusalReason, scoreAnswer, verdict } from '../src/scoring.js'
 
 const docs = { manual: 'hash' }
 const row = { relevant: ['manual#2'], phrases: ['required text'] }
 const citation = { sha256: 'hash', page: 2, text: 'required\ntext' }
+
+test('flag folded reference pages by filename and page, including aliases', () => {
+  const sample = { ...row, scores: {BM25: {}, RRF: {supplementary: []}} }
+  assert.equal(foldedReference(sample), false)
+  sample.scores.RRF.supplementary.push({sources: ['other'], page: 2})
+  assert.equal(foldedReference(sample), false)
+  sample.scores.RRF.supplementary.push({sources: ['file', 'manual'], page: 2})
+  assert.equal(foldedReference(sample), true)
+})
 
 test('an error can disappear and still result in a new false answer', () => {
   const pair = (before, after) => ({

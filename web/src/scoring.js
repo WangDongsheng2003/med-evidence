@@ -45,6 +45,11 @@ export function refusalReason(reason) {
   })[reason]
 }
 
+export function foldedReference(row) {
+  return Object.values(row.scores).some(score => score.supplementary?.some(item =>
+    item.sources.some(name => row.relevant.includes(name + '#' + item.page))))
+}
+
 export function baselineChange(rows, method) {
   const previous = rows.filter(row => row.baseline?.[method]?.outcome === 'error')
   return {

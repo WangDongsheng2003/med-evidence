@@ -82,12 +82,14 @@ def compare(db_path, dataset, methods, model, k):
             start = time.perf_counter()
             try:
                 answer = qa._decide(q, hits, n, generate, ["strict"])["strict"]
+                answer = qa.focus_answer(q, answer)
             except qa.OutputLimit:
                 answer = dict(status="failed", reason="output_limit", citations=[])
             except qa.GenerationError:
                 answer = dict(status="failed", reason="generation_error", citations=[])
             elapsed = round(retrieval_ms + 1000 * (time.perf_counter() - start), 2)
             row = qa_evaluation._score(answer, names, relevant, labels)
+            row["supplementary"] = answer.get("supplementary", [])
             row.update(ms=elapsed, usage=model.last_usage, model_called=called)
             record["scores"][name] = row
             rows.append(row)

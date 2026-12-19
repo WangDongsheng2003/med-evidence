@@ -71,6 +71,20 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             if status == 200:
                 self.assertEqual(r.json()["citations"][0]["page"], 2)
 
+    async def test_ask_has_opt_in_supplementary_sources(self):
+        self.worker.return_value = '{"sources":[2,1]}'
+        body = dict(question=QUESTION, k=2)
+        original = (await self.client.post("/ask", json=body)).json()
+        self.assertEqual(len(original["citations"]), 2)
+        result = (await self.client.post("/ask", json=dict(body, focus=True))).json()
+        self.assertEqual(result["citations"], original["citations"][1:])
+        link, = result["supplementary"]
+        self.assertEqual(link["evidence_id"], original["citations"][0]["evidence_id"])
+        self.assertNotIn("text", link)
+        self.assertEqual(self.worker.call_count, 2)
+        response = await self.client.post("/agent", json=dict(body, focus=True))
+        self.assertEqual(response.status_code, 422)
+
     async def test_ask_reports_output_limit(self):
         self.worker.side_effect = qa.OutputLimit
         response = await self.client.post("/ask", json={"question": QUESTION})

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, Download, Search, ListChecks, X } from 'lucide-react'
 import { Consent } from './Knowledge'
-import { Answer, Busy, Notice } from './shared'
+import { Answer, Busy, Notice, Supplementary } from './shared'
 import { request, streamQA } from './client'
-import { baselineChange, counts, refusalReason, scoreAnswer, verdict } from './scoring'
+import { baselineChange, counts, foldedReference, refusalReason, scoreAnswer, verdict } from './scoring'
 import './benchmark.css'
 
 const pct = n => n == null ? '—' : (n * 100).toFixed(1).replace(/\.0$/, '') + '%'
@@ -24,9 +24,10 @@ function Tables({ data, positives }) {
     <section className="card">
       <h2><ListChecks />本地问答 <small>单轮 · 严格模式</small></h2>
       <div className="tableScroll"><table>
-        <thead><tr><th>检索方案</th><th>引用页齐全</th><th>短语齐全</th><th>误答</th><th>异常</th></tr></thead>
+        <thead><tr><th>方案</th><th>页齐全</th><th>页完全匹配</th><th>短语齐全</th><th>误答</th><th>异常</th></tr></thead>
         <tbody>{Object.entries(data.local).map(([method, m]) =>
-          <tr key={method}><th>{method}</th><td>{pct(m.full_coverage_rate)}</td><td>{pct(m.all_phrases_rate)}</td>
+          <tr key={method}><th>{method}</th><td>{pct(m.full_coverage_rate)}</td>
+            <td>{pct(m.exact_pages_rate)}</td><td>{pct(m.all_phrases_rate)}</td>
             <td className={m.false_answers ? 'warn' : ''}>{m.false_answers}</td><td>{m.errors}</td></tr>)}</tbody>
       </table></div>
       <div className="evalMeta">{Object.entries(data.local).map(([method, m]) =>
@@ -42,8 +43,11 @@ function Refusals({ rows, compare }) {
     {['BM25', 'RRF'].map(name => {
       const m = counts(rows, name)
       const changes = compare && baselineChange(rows, name)
+      const exact = rows.filter(row => row.scores[name].exact_pages).length
+      const before = compare && rows.filter(row => row.baseline[name].exact_pages).length
       return <div key={name}>
         <b>{name}</b>
+        {!!m.positives && <span>页完全匹配 {compare && `${before} → `}{exact}/{m.positives}</span>}
         <span>正确拒答 <b>{m.negatives ? m.rejected + '/' + m.negatives : '—'}</b></span>
         <span className={m.wrong ? 'warn' : ''}>误答 {m.wrong}</span>
         <span className={m.missed ? 'warn' : ''}>误拒 {m.positives ? m.missed + '/' + m.positives : '—'}</span>
@@ -77,6 +81,7 @@ function Details({ row, open, cloud }) {
           {item.missing_phrases?.length > 0 && <p className="warn">缺少　{item.missing_phrases.join(' · ')}</p>}
           <div className="links">{item.evidence_ids.map((id, i) =>
             <button key={id} className="link" onClick={() => open(id)}>原文 {i+1} ↗</button>)}</div>
+          <Supplementary items={item.supplementary} open={open} />
         </div>)}
     </div>
     <details><summary>查看四种方案的检索排名</summary>
@@ -106,6 +111,7 @@ export default function Benchmark({ open }) {
   const positives = data.cases.filter(row => row.relevant.length).length
   const completed = Object.keys(cloud).length
   const compare = data.cases.every(row => row.baseline)
+  const focused = data.cases.some(row => row.scores.BM25.supplementary)
   const subset = data.cases.filter(row => group === 'all' || row.group === group)
   const visible = subset.filter(row => {
     if (filter === 'out') return !row.relevant.length
@@ -113,6 +119,9 @@ export default function Benchmark({ open }) {
     if (filter === 'newWrong') return Object.keys(row.scores).some(name =>
       row.baseline[name].outcome !== 'false_answer' && row.scores[name].outcome === 'false_answer')
     if (filter === 'in') return row.relevant.length
+    if (filter === 'multi') return row.relevant.length > 1
+    if (filter === 'folded') return Object.values(row.scores).some(item => item.supplementary?.length)
+    if (filter === 'lost') return foldedReference(row)
     if (filter === 'diff') return verdict(row.scores.BM25) !== verdict(row.scores.RRF)
     if (filter === 'review') return Object.values(row.scores).some(item =>
       ['false_answer', 'false_refusal', 'error'].includes(item.outcome))
@@ -166,7 +175,7 @@ export default function Benchmark({ open }) {
       <button className="secondary" disabled={!completed} onClick={download}><Download />导出对照结果 ({completed})</button>
     </div>
     <Tables data={data} positives={positives} />
-    <p className="evalNote">页召回率按每题命中的参考页比例取平均。MRR 衡量第一条相关结果的排名。短语齐全仅表示命中标注文字，仍需核对上下文。</p>
+    <p className="evalNote">页齐全表示主引用覆盖所有标注页，完全匹配还要求没有多引页。补充来源不参与计分。命中标注文字仍需核对上下文。</p>
     <section className="card evalCases">
       <div className="row evalControls"><h2>逐题核对 · {visible.length} 题</h2>
         {data.cases.some(row => row.group) &&
@@ -179,6 +188,9 @@ export default function Benchmark({ open }) {
           <option value="all">全部题目</option><option value="in">有依据题</option>
           <option value="out">库外题</option><option value="diff">两种本地结果不同</option>
           <option value="review">误答、误拒与异常</option>
+          <option value="multi">多页标注题</option>
+          {focused && <option value="folded">含补充来源</option>}
+          {focused && <option value="lost">标注页被折叠</option>}
           {compare && <option value="previous">基线异常题</option>}
           {compare && <option value="newWrong">新增误答题</option>}
         </select>

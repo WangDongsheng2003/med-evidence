@@ -776,6 +776,20 @@ blockquote {
 .answer {
   white-space: pre-line;
 }
+.supplementary {
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.supplementary summary {
+  cursor: pointer;
+  color: var(--teal);
+}
+.supplementary .link {
+  text-align: left;
+  max-width: 100%;
+}
 .links .link {
   background: #ecf8f5;
   padding: 7px 10px;
