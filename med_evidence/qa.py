@@ -159,7 +159,7 @@ def _tokens(text, policy):
     return set(terms(text))
 
 
-def _validate(raw, evidence, question, policy="strict", parts=()):
+def _selection(raw, evidence, question, policy):
     try:
         data = json.loads(raw, object_pairs_hook=_unique_object)
     except (TypeError, ValueError, RecursionError):
@@ -171,7 +171,11 @@ def _validate(raw, evidence, question, policy="strict", parts=()):
         return _abstain("invalid_response")
     if not ids:
         return _abstain("insufficient_evidence")
-    return review(question, _extract(ids, evidence, question, policy), parts)
+    return _extract(ids, evidence, question, policy)
+
+
+def _validate(raw, evidence, question, policy="strict", parts=()):
+    return review(question, _selection(raw, evidence, question, policy), parts)
 
 
 def review(question, result, parts=()):
@@ -225,7 +229,7 @@ def _render(citations):
     return dict(status="answered", answer=answer, citations=citations)
 
 
-def _decide(question, evidence, retrieved, generate, policies, parts=()):
+def _decide(question, evidence, retrieved, generate, policies, parts=(), plan=None):
     """Use a single generation for all requested policies, without any gold labels."""
     info = dict(retrieved=retrieved, included=len(evidence),
                 evidence_chars=sum(len(c["text"]) for c in evidence))
@@ -241,7 +245,96 @@ def _decide(question, evidence, retrieved, generate, policies, parts=()):
         return {p: dict(**info, status="preview", messages=messages, evidence=evidence)
                 for p in policies}
     raw = generate(messages)
+    if plan is not None:
+        return {p: dict(**info, **_complete_parts(question, parts, evidence, raw, generate, p, plan))
+                for p in policies}
     return {p: dict(**info, **_validate(raw, evidence, question, p, parts)) for p in policies}
+
+
+def _part_options(parts, evidence):
+    """Rank passages independently. Shared topic words alone cannot support a part."""
+    topics = [set(terms(support._ZH_BREAK.sub(" ", support._normalize(part)))) - support._EN_FILLER
+              for part in parts]
+    words = [set(support._passage_terms(support._normalize(e["text"]))) for e in evidence]
+    groups = []
+    for i, part in enumerate(parts):
+        topic = topics[i]
+        unique = topic - set().union(*(topics[:i] + topics[i+1:]))
+        candidates = []
+        for item, tokens in zip(evidence, words):
+            overlap = topic & tokens
+            if len(overlap) < max(2, len(topic) * 0.4) or not overlap & unique:
+                continue
+            if not supported_intent(part, item["text"]) or support.reason(part, [item], [part]):
+                continue
+            candidates.append((len(overlap), item))
+        groups.append([e for _, e in sorted(candidates, key=lambda pair: -pair[0])])
+    return groups
+
+
+def prepare_parts(db, search, parts, evidence, k, budget):
+    """Look deeper only for gaps, while the original scoped snapshot is still open."""
+    if not parts or not evidence:
+        return None
+    pool = list(evidence)
+    seen = {e["evidence_id"] for e in pool}
+    one_per_page = getattr(search, "one_per_page", False) is True
+    pages = {(e["sha256"], e["page"]) for e in pool} if one_per_page else set()
+    groups = _part_options(parts, pool)
+    looked_up = []
+    for index, (part, options) in enumerate(zip(parts, groups)):
+        if options:
+            continue
+        looked_up.append(index)
+        limit = getattr(search, "candidates", None)
+        depth = min(max(k, 6), limit if type(limit) is int else 20)
+        for match in search(db, part, depth):
+            if match.key in seen:
+                continue
+            seen.add(match.key)
+            quote = _quote(db, match.key)
+            page = (quote["sha256"], quote["page"])
+            if len(quote["text"]) <= budget and page not in pages:
+                pool.append(dict(id=len(pool)+1, **quote))
+                if one_per_page:
+                    pages.add(page)
+    if looked_up:
+        groups = _part_options(parts, pool)
+    return dict(groups=groups, looked_up=looked_up, budget=budget)
+
+
+def _complete_parts(question, parts, evidence, raw, generate, policy, plan):
+    initial = _selection(raw, evidence, question, policy)
+    if initial["status"] != "answered":
+        return initial
+    used = {e["id"] for e in initial["citations"]}
+    chosen, checks = {}, []
+    for index, (part, options) in enumerate(zip(parts, plan["groups"])):
+        check = dict(lookup=index in plan["looked_up"], retry=False, source=None)
+        checks.append(check)
+        if not options:
+            continue
+        best = options[0]
+        if best["id"] not in used:
+            # Each missing part gets at most one independent call with one candidate.
+            check["retry"] = True
+            response = generate(_messages(part, [best]))
+            verified = _validate(response, [best], part, policy, [part])
+            if verified["status"] != "answered":
+                if verified["reason"] in ("invalid_response", "invalid_citation"):
+                    return verified
+                continue
+        chosen[best["id"]] = best
+        check["source"] = best["id"]
+    if any(check["source"] is None for check in checks):
+        result = _abstain("partial_evidence")
+    elif sum(len(e["text"]) for e in chosen.values()) > plan["budget"]:
+        result = _abstain("context_too_small")
+    else:
+        result = review(question, _extract(list(chosen), list(chosen.values()), question, policy), parts)
+        if result["status"] == "answered" and len(result["citations"]) != len(chosen):
+            result = _abstain("partial_evidence")
+    return dict(result, part_checks=checks)
 
 
 def focus_answer(question, result, policy="strict", parts=()):
@@ -262,19 +355,20 @@ def focus_answer(question, result, policy="strict", parts=()):
 
 
 def ask(path: Path, question: str, generate, *, k=3, search=search_index, context_chars=1600,
-        policy="strict", focus=False, decompose=False):
+        policy="strict", focus=False, decompose=False, verify_parts=False):
     if policy not in POLICIES:
         raise ValueError("未知的拒答策略")
     validate_query(question, k)
-    parts = multisearch.split(question, k) if decompose else []
+    parts = multisearch.split(question, k) if decompose or verify_parts else []
     with _snapshot(path) as db:
         evidence, retrieved = _context(db, question, multisearch.routed(search, parts), k, context_chars)
-    return single(question, evidence, retrieved, generate, parts, policy=policy, focus=focus)
+        plan = prepare_parts(db, search, parts, evidence, k, context_chars) if verify_parts else None
+    return single(question, evidence, retrieved, generate, parts, policy=policy, focus=focus, plan=plan)
 
 
-def single(question, evidence, retrieved, generate, parts, *, policy="strict", focus=False):
+def single(question, evidence, retrieved, generate, parts, *, policy="strict", focus=False, plan=None):
     """Answer from one set of snapshot-bound candidates, including in the workbench."""
-    result = _decide(question, evidence, retrieved, generate, [policy], parts)[policy]
+    result = _decide(question, evidence, retrieved, generate, [policy], parts, plan)[policy]
     if parts:
         result["subqueries"] = parts
-    return focus_answer(question, result, policy, parts) if focus else result
+    return focus_answer(question, result, policy, parts) if focus and plan is None else result

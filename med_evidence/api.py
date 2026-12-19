@@ -38,6 +38,7 @@ class AskRequest(SearchRequest):
 class SingleAskRequest(AskRequest):
     focus: bool = False
     decompose: bool = False
+    verify_parts: bool = False
 
 
 class AgentRequest(AskRequest):

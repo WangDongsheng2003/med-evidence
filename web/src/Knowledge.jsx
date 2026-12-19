@@ -274,7 +274,7 @@ function Conversation({ open, managed, provider, setProvider, docs, scope, setFi
             if (event === 'status') setLoading(text)
           })
         : await request('/' + mode, multi ? { question, session, plan: true }
-          : { question, focus: true, decompose: true })
+          : { question, focus: true, verify_parts: true })
       const append = multi ? setTurns : setSingle
       append((list) => [...list, { ...data, question }].slice(-20))
     } catch (e) {

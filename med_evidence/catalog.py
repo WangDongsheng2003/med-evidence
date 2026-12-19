@@ -73,6 +73,7 @@ def restrict(search, collection, source):
             return []
         return search(db, query, k, scope=json.dumps(keys))
     scoped.one_per_page = getattr(search, "one_per_page", False)
+    scoped.candidates = getattr(search, "candidates", None)
     return scoped
 
 

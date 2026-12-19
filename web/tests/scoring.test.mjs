@@ -1,10 +1,21 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { baselineChange, counts, coverageCounts, foldedReference, refusalReason, routeComparison, scoreAnswer, verdict } from '../src/scoring.js'
+import { baselineChange, counts, coverageCounts, foldedReference, partTotals, refusalReason, routeComparison, scoreAnswer, verdict } from '../src/scoring.js'
 
 const docs = { manual: 'hash' }
 const row = { relevant: ['manual#2'], phrases: ['required text'] }
 const citation = { sha256: 'hash', page: 2, text: 'required\ntext' }
+
+test('extra calls count only after an initial attempt, negative rows stay out of coverage', () => {
+  const row = {relevant:['doc#3'], anchors:{'doc#3':'text'},
+    baseline:{BM25:{coverage:{primary:{matched:[]}}}},
+    scores:{BM25:{coverage:{primary:{matched:['doc#3']}},model_calls:3,lookups:1}}}
+  const negative = {relevant:[], scores:{BM25:{model_calls:0,lookups:2}}}
+  assert.deepEqual(partTotals([row,negative],'BM25'),
+    {total:1,before:0,final:1,calls:3,lookups:3,retries:2})
+  assert.equal(scoreAnswer({...row,phrases:[]}, {status:'abstained',reason:'partial_evidence',citations:[]}, docs).outcome,
+    'false_refusal')
+})
 
 test('route comparison distinguishes correct pages from matching excerpts', () => {
   const found = {matched: ['a#1']}, missed = {matched: []}

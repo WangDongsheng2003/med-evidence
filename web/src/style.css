@@ -779,6 +779,11 @@ blockquote {
 .subqueries {margin:0 0 12px;font-size:13px;line-height:1.7;overflow-wrap:anywhere}
 .subqueries summary {cursor:pointer;color:var(--teal);font-weight:600}
 .subqueries ol {padding-left:24px;margin-top:6px}
+.partChecks {font-size:13px;line-height:1.65;overflow-wrap:anywhere;margin:10px 0 14px}
+.partChecks>div {display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;border-top:1px solid var(--line);padding:6px 0}
+.partChecks span {flex:1 1 180px}
+.partChecks b {color:var(--teal);font-weight:600}
+.partChecks .warn {color:#ab491c}
 .supplementary {
   margin-top: 12px;
   color: var(--muted);

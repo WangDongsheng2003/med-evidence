@@ -134,6 +134,22 @@ export function Subqueries({ parts }) {
   </details>
 }
 
+export function PartChecks({ data, parts }) {
+  if (!data.part_checks?.length) return null
+  const answered = data.status === 'answered' || data.outcome === 'answered' || data.outcome === 'false_answer'
+  return <div className="partChecks">
+    <strong>子问题核对</strong>
+    <p className="small">按词项匹配候选，仍需核对原文是否回答了每一项。</p>
+    {data.part_checks.map((check, i) => <div key={i}>
+      <span>{parts[i]}</span>
+      <b className={check.source == null ? 'warn' : ''}>
+        {check.lookup && '补查 · '}{check.retry && '重新选证 · '}
+        {check.source == null ? '缺少依据' : answered ? '[' + check.source + ']' : '候选已匹配'}
+      </b>
+    </div>)}
+  </div>
+}
+
 export function Answer({ data, open }) {
   return (
     <>
@@ -147,7 +163,8 @@ export function Answer({ data, open }) {
           ))}
         </div>
       )}
-      <Subqueries parts={data.subqueries} />
+      {data.part_checks?.length ? <PartChecks data={data} parts={data.subqueries} />
+        : <Subqueries parts={data.subqueries} />}
       <div className="answer">{data.answer}</div>
       {data.status === 'abstained' && refusalReason(data.reason) &&
         <p className="small usage">{refusalReason(data.reason)}</p>}

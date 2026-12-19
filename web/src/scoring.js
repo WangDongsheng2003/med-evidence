@@ -5,7 +5,7 @@ export function scoreAnswer(row, result, documents) {
   const positive = row.relevant.length > 0
   const refused = result.status === 'abstained' &&
     ['insufficient_evidence', 'no_hits', 'weak_overlap', 'unsupported_intent',
-      'missing_focus', 'missing_value'].includes(result.reason)
+      'missing_focus', 'missing_value', 'partial_evidence'].includes(result.reason)
   const outcome = result.status === 'answered' ? positive ? 'answered' : 'false_answer'
     : refused ? positive ? 'false_refusal' : 'correct_refusal' : 'error'
   const full = positive && row.relevant.every(page => pages.includes(page))
@@ -32,9 +32,27 @@ export function routeComparison(row, name) {
   const retrieved = (score, pages) => row.anchors ? matched(score, 'retrieved')
     : row.relevant.every(key => pages.includes(key))
   return {
-    originalHits: retrieved(baseline, row.original_ranked[name]),
+    originalHits: retrieved(baseline, (row.original_ranked || row.ranked)[name]),
     routedHits: retrieved(current, row.ranked[name]),
-    before: complete(baseline), routed: complete(control), final: complete(current),
+    before: complete(baseline), routed: control && complete(control), final: complete(current),
+  }
+}
+
+export function partTotals(rows, name) {
+  const scores = rows.map(row => row.scores[name])
+  const positive = rows.filter(row => row.relevant.length)
+  const complete = score => score.coverage ? score.coverage.primary.matched.length : null
+  const count = get => positive.filter(row => {
+    const score = get(row)
+    return row.anchors ? complete(score) === row.relevant.length : score.full_coverage
+  }).length
+  return {
+    total: positive.length,
+    before: count(row => row.baseline[name]),
+    final: count(row => row.scores[name]),
+    lookups: scores.reduce((sum, s) => sum + s.lookups, 0),
+    calls: scores.reduce((sum, s) => sum + s.model_calls, 0),
+    retries: scores.reduce((sum, s) => sum + Math.max(0, s.model_calls - 1), 0),
   }
 }
 
@@ -78,7 +96,7 @@ export function refusalReason(reason) {
     output_limit: '模型输出达到长度上限，未使用不完整的结果。',
     invalid_response: '模型返回的格式无效。',
     invalid_citation: '模型返回了无效的证据编号。',
-    partial_evidence: '只找到部分问题的依据，建议拆开提问。',
+    partial_evidence: '有子问题缺少可核对的依据，建议拆开提问。',
     weak_follow_up: '引文无法同时支持上文条件和追问。',
   })[reason]
 }

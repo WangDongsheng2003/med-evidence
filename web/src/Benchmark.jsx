@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, Download, Search, ListChecks, X } from 'lucide-react'
 import { Consent } from './Knowledge'
-import { Answer, Busy, Notice, Subqueries, Supplementary } from './shared'
+import { Answer, Busy, Notice, PartChecks, Subqueries, Supplementary } from './shared'
 import { request, streamQA } from './client'
-import { baselineChange, counts, coverageCounts, foldedReference, refusalReason, routeComparison, scoreAnswer, verdict } from './scoring'
+import { baselineChange, counts, coverageCounts, foldedReference, partTotals, refusalReason, routeComparison, scoreAnswer, verdict } from './scoring'
 import './benchmark.css'
 
 const pct = n => n == null ? '—' : (n * 100).toFixed(1).replace(/\.0$/, '') + '%'
@@ -56,12 +56,29 @@ function RouteCheck({ rows, anchored }) {
   </div>
 }
 
-function EvidenceCheck({ rows }) {
+function PartComparison({ rows, anchored }) {
+  return <div className="evidenceCheck partComparison">
+    <strong>逐项选证对照 · {anchored ? '逐页原文齐全' : '标注页齐全'}</strong>
+    <div className="tableScroll"><table>
+      <thead><tr><th>方案</th><th>基线</th><th>本次</th><th>补查</th><th>额外调用</th><th>总调用</th></tr></thead>
+      <tbody>{['BM25', 'RRF'].map(name => {
+        const stats = partTotals(rows, name)
+        return <tr key={name}><th>{name}</th>
+          <td>{stats.total ? stats.before + '/' + stats.total : '—'}</td>
+          <td>{stats.total ? stats.final + '/' + stats.total : '—'}</td>
+          <td>{stats.lookups}</td><td>{stats.retries}</td><td>{stats.calls}</td></tr>
+      })}</tbody>
+    </table></div>
+    <p>齐全率只统计有依据题。补查统计追加检索次数，额外调用统计首次生成后对子问题单独选证的次数。</p>
+  </div>
+}
+
+function EvidenceCheck({ rows, verified }) {
   const stages = ['retrieved', 'first', 'selected', 'primary']
   return <div className="evidenceCheck">
     <strong>逐页原文核对</strong>
     <div className="tableScroll"><table>
-      <thead><tr><th>方案</th><th>检索候选</th><th>仅留首条</th><th>折叠前</th><th>主引用</th></tr></thead>
+      <thead><tr><th>方案</th><th>初始候选</th><th>仅留首条</th><th>{verified ? '合并后' : '折叠前'}</th><th>主引用</th></tr></thead>
       <tbody>{['BM25', 'RRF'].map(name => {
         const stats = coverageCounts(rows, name)
         return <tr key={name}><th>{name}</th>{stages.map(key =>
@@ -70,7 +87,8 @@ function EvidenceCheck({ rows }) {
           </> : '—'}</td>)}</tr>
       })}</tbody>
     </table></div>
-    <p>上行统计集齐全部依据的题数，下行统计在指定页命中的原文条数。首条取校验后第一段，折叠前与主引用使用同一次生成结果。</p>
+    <p>上行统计集齐全部依据的题数，下行统计在指定页命中的原文条数。首条取校验后第一段。
+      {verified ? '初始候选不含补查。逐项合并后保留每项所需的引用。' : '折叠前与主引用使用同一次生成结果。'}</p>
   </div>
 }
 
@@ -115,13 +133,16 @@ function Details({ row, open, cloud }) {
       </div>
       {Object.entries(row.scores).map(([name, item]) =>
         <div key={name}><strong>{name} · {seconds(item.ms)}</strong>
+          {item.part_checks && <p>补查 {item.lookups} 次 · 模型调用 {item.model_calls} 次</p>}
+          <PartChecks data={item} parts={row.subqueries} />
           {row.baseline && <p>基线 {verdict(row.baseline[name], row)}
             {item.split_only && <> → 仅拆解 {verdict(item.split_only, row)}</>} → 本次 {verdict(item, row)}<br />
             输出 token　{row.baseline[name].completion_tokens ?? '—'} → {item.usage?.completion_tokens ?? '—'}</p>}
           <p>{item.cited.join('、') || refusalReason(item.reason) || item.reason || '无引用'}</p>
           {item.coverage && row.relevant.map((key, i) => {
             const c = item.coverage
-            const status = c.primary.matched.includes(key) ? '主引用命中'
+            const status = c.primary.matched.includes(key)
+              ? (c.retrieved.matched.includes(key) ? '主引用命中' : '补查后命中')
               : c.selected.matched.includes(key) ? '已折叠'
               : c.retrieved.matched.includes(key) ? (item.model_called ? '候选命中，未进入回答' : '候选命中，预检拒答')
               : c.retrieved.pages.includes(key) ? '页码命中，未找到原文' : '未检索到该页'
@@ -131,7 +152,8 @@ function Details({ row, open, cloud }) {
           {item.model_called === false && <p>本地预检已拒答，未调用模型。</p>}
           {item.missing_phrases?.length > 0 && <p className="warn">缺少　{item.missing_phrases.join(' · ')}</p>}
           <div className="links">{item.evidence_ids.map((id, i) =>
-            <button key={id} className="link" onClick={() => open(id)}>原文 {i+1} ↗</button>)}</div>
+            <button key={id} className="link" onClick={() => open(id)}>
+              原文 {[...new Set(item.part_checks?.map(check => check.source))][i] ?? i+1} ↗</button>)}</div>
           <Supplementary items={item.supplementary} open={open} />
         </div>)}
     </div>
@@ -169,11 +191,15 @@ export default function Benchmark({ open }) {
   const completed = Object.keys(cloud).length
   const compare = data.cases.every(row => row.baseline)
   const routed = compare && data.cases.every(row => row.original_ranked && row.scores.BM25.split_only)
+  const verified = data.cases.every(row => row.scores.BM25.part_checks)
   const focused = data.cases.some(row => row.scores.BM25.supplementary)
   const subset = data.cases.filter(row => group === 'all' || row.group === group)
   const visible = subset.filter(row => {
     if (filter === 'out') return !row.relevant.length
     if (filter === 'split') return row.subqueries?.length
+    if (filter === 'retry') return Object.values(row.scores).some(s => s.model_calls > 1)
+    if (filter === 'lookup') return Object.values(row.scores).some(s => s.lookups > 0)
+    if (filter === 'partial') return Object.values(row.scores).some(s => s.reason === 'partial_evidence')
     if (filter === 'gain' || filter === 'loss') return row.relevant.length && ['BM25', 'RRF'].some(name => {
       const { before, final } = routeComparison(row, name)
       return filter === 'gain' ? !before && final : before && !final
@@ -269,9 +295,12 @@ export default function Benchmark({ open }) {
           <option value="out">库外题</option><option value="diff">两种本地结果不同</option>
           <option value="review">误答、误拒与异常</option>
           <option value="multi">多页标注题</option>
-          {routed && <option value="split">已拆解问题</option>}
-          {routed && <option value="gain">回答新增齐全</option>}
-          {routed && <option value="loss">回答不再齐全</option>}
+          {(routed || verified) && <option value="split">已拆解问题</option>}
+          {verified && <option value="retry">重新选证</option>}
+          {verified && <option value="lookup">已补查</option>}
+          {verified && <option value="partial">子问题缺依据</option>}
+          {(routed || (verified && compare)) && <option value="gain">回答新增齐全</option>}
+          {(routed || (verified && compare)) && <option value="loss">回答不再齐全</option>}
           {anchored && <option value="miss">候选原文不齐</option>}
           {anchored && <option value="blocked">候选齐全但回答缺依据</option>}
           {focused && <option value="folded">含补充来源</option>}
@@ -282,7 +311,8 @@ export default function Benchmark({ open }) {
       </div>
       <Refusals rows={visible} compare={compare} />
       {routed && <RouteCheck rows={visible} anchored={anchored} />}
-      {anchored && <EvidenceCheck rows={visible} />}
+      {verified && compare && <PartComparison rows={visible} anchored={anchored} />}
+      {anchored && <EvidenceCheck rows={visible} verified={verified} />}
       {!visible.length && <p className="small">当前筛选条件下没有题目。</p>}
       <p className="small">以上拒答统计随筛选更新。展开查看原文。DeepSeek 先在本机核对候选，依据不足时直接拒答，其余逐题确认后发送。刷新前请导出对照结果。</p>
       <div className="evalLine evalHead"><span>问题</span><span>BM25</span><span>RRF</span><span>DeepSeek</span><span>操作</span></div>

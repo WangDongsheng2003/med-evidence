@@ -44,6 +44,7 @@ def _prepare(db, body, search):
     parts = multisearch.split(question, body.k) if single else []
     with library._snapshot(db) as conn:
         evidence, retrieved = qa._context(conn, question, multisearch.routed(search, parts), body.k, 1600)
+        plan = qa.prepare_parts(conn, search, parts, evidence, body.k, 1600) if single else None
         if body.provider == "deepseek" and evidence:
             evidence = deepseek.candidates(conn, evidence, question)
             if not evidence:
@@ -54,7 +55,7 @@ def _prepare(db, body, search):
         check = qa.single(question, evidence, retrieved, None, parts)
         if check["status"] != "preview":
             return state, check, None
-        return state, None, (evidence, retrieved, parts)
+        return state, None, (evidence, retrieved, parts, plan)
     if not evidence:
         return state, qa._abstain("context_too_small" if retrieved else "no_hits"), None
     if not any(qa.supported_intent(question, e["text"]) for e in evidence):
@@ -101,8 +102,8 @@ def mount_qa(app, db, worker, model_slot, search, retries):
             if body.session:
                 return agent.run(db, question, complete, search=scoped, plan=True,
                                  k=body.k, retries=retries)
-            evidence, retrieved, parts = prepared
-            return qa.single(question, evidence, retrieved, complete, parts, focus=True)
+            evidence, retrieved, parts, plan = prepared
+            return qa.single(question, evidence, retrieved, complete, parts, focus=True, plan=plan)
 
     @app.post("/qa/stream")
     async def answer(body: Scope, request: Request):

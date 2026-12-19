@@ -40,7 +40,7 @@ def _coverage(items, names, anchors):
     return dict(pages=sorted(pages), matched=sorted(matched))
 
 
-def run(db_path, dataset, models, *, k=3, decompose=False):
+def run(db_path, dataset, models, *, k=3, decompose=False, verify_parts=False):
     model = qa.LocalChat(models / "generator/model.gguf")
     vector = VectorSearch(LocalEncoder(models / "encoder"))
     scorer = LocalReranker(models / "reranker")
@@ -48,10 +48,11 @@ def run(db_path, dataset, models, *, k=3, decompose=False):
         "BM25": search_index, "Vector": vector, "RRF": HybridSearch(vector, 10),
         "RRF+Rerank": HybridSearch(vector, 10, reranker=scorer),
     }
-    return compare(db_path, dataset, methods, model, k, decompose=decompose)
+    return compare(db_path, dataset, methods, model, k, decompose=decompose, verify_parts=verify_parts)
 
 
-def compare(db_path, dataset, methods, model, k, *, decompose=False):
+def compare(db_path, dataset, methods, model, k, *, decompose=False, verify_parts=False):
+    decompose = decompose or verify_parts
     raw = dataset.read_bytes()
     fingerprint = hashlib.sha256(raw).hexdigest()
     with library._snapshot(db_path) as db:
@@ -82,11 +83,14 @@ def compare(db_path, dataset, methods, model, k, *, decompose=False):
                 start = time.perf_counter()
                 routed = multisearch.routed(search, record.get("subqueries"))
                 hits, n = qa._context(db, q, routed, k, 1600)
+                plan = None
+                if verify_parts and name in ("BM25", "RRF"):
+                    plan = qa.prepare_parts(db, search, record["subqueries"], hits, k, 1600)
                 elapsed = round(1000 * (time.perf_counter() - start), 2)
                 ranked = [f"{names[h['sha256']]}#{h['page']}" for h in hits]
                 record["ranked"][name] = ranked
                 if name in ("BM25", "RRF"):
-                    prepared[name, q] = (hits, n, elapsed)
+                    prepared[name, q] = (hits, n, elapsed, plan)
                 row = dict(relevant=bool(relevant), ms=elapsed, **evaluation.score(relevant, ranked))
                 if labels:
                     row["phrases"] = all(any(s in " ".join(h['text'].split()) for h in hits) for s in labels)
@@ -105,30 +109,38 @@ def compare(db_path, dataset, methods, model, k, *, decompose=False):
     for name in ("BM25", "RRF"):
         rows = []
         for record, (q, relevant, labels) in zip(records, cases):
-            hits, n, retrieval_ms = prepared[name, q]
+            hits, n, retrieval_ms, plan = prepared[name, q]
             model.last_usage = None
             called = False
             raw = None
+            calls = []
             parts = record.get("subqueries", [])
 
             def generate(messages):
                 nonlocal called, raw
                 called = True
-                raw = model(messages)
+                try:
+                    raw = model(messages)
+                finally:
+                    calls.append(qa.token_counts(model.last_usage))
                 return raw
 
             start = time.perf_counter()
             try:
-                answer = qa._decide(q, hits, n, generate, ["strict"], parts)["strict"]
+                answer = qa._decide(q, hits, n, generate, ["strict"], parts, plan)["strict"]
             except qa.OutputLimit:
                 answer = dict(status="failed", reason="output_limit", citations=[])
             except qa.GenerationError:
                 answer = dict(status="failed", reason="generation_error", citations=[])
             selected = answer["citations"]
-            answer = qa.focus_answer(q, answer, parts=parts)
+            if plan is None:
+                answer = qa.focus_answer(q, answer, parts=parts)
             elapsed = round(retrieval_ms + 1000 * (time.perf_counter() - start), 2)
             row = qa_evaluation._score(answer, names, relevant, labels)
-            if decompose:
+            if verify_parts:
+                row["part_checks"] = answer.get("part_checks", [])
+                row["lookups"] = len(plan["looked_up"]) if plan else 0
+            elif decompose:
                 # Re-score the same selection with the original checks. No second inference.
                 control = answer
                 if parts and answer["status"] != "failed":
@@ -144,7 +156,9 @@ def compare(db_path, dataset, methods, model, k, *, decompose=False):
                 row["coverage"] = {step: _coverage(items, names, record["anchors"])
                                    for step, items in stages.items()}
             row["supplementary"] = answer.get("supplementary", [])
-            row.update(ms=elapsed, usage=model.last_usage, model_called=called)
+            usage = ({key: sum(item[key] for item in calls) for key in calls[0]}
+                     if calls and all(calls) else None)
+            row.update(ms=elapsed, usage=usage, model_called=called, model_calls=len(calls))
             record["scores"][name] = row
             rows.append(row)
         local[name] = dict(**qa_evaluation._summary(rows),
@@ -196,6 +210,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--baseline", type=Path, help="用相同题目与候选页的历史报告对照")
     parser.add_argument("--decompose", action="store_true", help="分路检索并用同一次生成对照原证据检查")
+    parser.add_argument("--verify-parts", action="store_true", help="分路检索后逐个子问题补查与选证")
     parser.add_argument("--retrieval-baseline", type=Path, help="比较同一冻结题集的不同候选排名")
     args = parser.parse_args()
     if args.out.exists():
@@ -204,7 +219,7 @@ def main():
         parser.error("只可选一种基线")
     path = args.baseline or args.retrieval_baseline
     previous = json.loads(path.read_text(encoding="utf-8-sig")) if path else None
-    data = run(args.db, args.dataset, args.models, decompose=args.decompose)
+    data = run(args.db, args.dataset, args.models, decompose=args.decompose, verify_parts=args.verify_parts)
     if previous is not None:
         data = with_baseline(data, previous, compare_retrieval=bool(args.retrieval_baseline))
     with args.out.open("x", encoding="utf-8") as output:
