@@ -1,5 +1,7 @@
+from contextlib import closing
 import json
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -59,7 +61,7 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
 
         async def mock_stream(key, data):
             self.assertEqual(info["data"], data)
-            yield line
+            yield "[1]"
 
         with patch.object(deepseek, "stream", mock_stream):
             response = await self.stream(confirmation=info["confirmation"])
@@ -86,12 +88,12 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_or_interrupted_never_saved(self):
         info = await self.preview()
-        for suffix in ("[99] invalid", "[1] 改写的原文。", "", "[]"):
+        for suffix in ("[99]", "[1] 改写的原文。", "", "[]"):
             async def broken(key, data):
                 if suffix:
                     yield suffix
                 else:
-                    yield "[1] " + data["evidence"][0]["text"]
+                    yield "[1]"
                 raise deepseek.CloudError("interrupted")
             with patch.object(deepseek, "stream", broken):
                 events = frames(await self.stream(confirmation=info["confirmation"]))
@@ -114,23 +116,62 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
         def packet(text, finish=None):
             choice = dict(delta=dict(content=text), finish_reason=finish)
             return "data: " + json.dumps(dict(choices=[choice])) + "\n\n"
-        start = ": keepalive\n\n" + packet("[1] ") + packet("原文。\n[2] 其他。", "stop")
+        start = ": keepalive\n\n" + packet("[1") + packet("]\n[2]", "stop")
         async def parse(text):
             return [x async for x in deepseek.lines(httpx.Response(200, text=text))]
-        self.assertEqual(await parse(start + "data: [DONE]\n\n"), ["[1] 原文。", "[2] 其他。"])
+        self.assertEqual(await parse(start + "data: [DONE]\n\n"), ["[1]", "[2]"])
         for data in [start, packet("[]", "length"), packet("[]") + "data: [DONE]\n\n"]:
             with self.assertRaises(deepseek.CloudError):
                 await parse(data)
 
-    async def test_only_whole_matching_text_and_span(self):
-        evidence = [dict(id=1, text="使用前检查。 像素间距缺失时保留像素值。 禁止推算。")]
-        original = "像素间距缺失时保留像素值。"
-        item, (a, b) = deepseek.excerpt("[1] " + original, evidence, self.body["question"], {})
-        self.assertEqual(evidence[0]["text"][a:b], original)
-        self.assertEqual(item["text"], original)
-        for line in ["[1] 保留像素值。", "[1] 像素间距缺失时。", "[1] 禁止推算。"]:
+    async def test_numbered_items_across_overlapping_chunks(self):
+        conn = self.enterContext(closing(sqlite3.connect(":memory:")))
+        conn.execute("CREATE TABLE chunks(ref, hash, page, start, end, text)")
+        conn.execute("CREATE TABLE sources(hash, name)")
+        first = "①像素间距缺失时，\n保留像素值；"
+        second = "②像素间距明确时，保留毫米值；但不保留估算值。"
+        page = "像素间距的其他说明\ua3ae" + first + "\n" + second
+        cut = page.index("保留像素值")
+        for ref, doc, num, offset, text in [
+            ("previous", "doc", 1, 0, page[:cut + 10]),
+            ("hit", "doc", 1, cut, page[cut:]),
+            ("foreign", "other", 1, 0, page),
+            ("other-page", "doc", 2, 0, page),
+        ]:
+            conn.execute("INSERT INTO chunks VALUES (?,?,?,?,?,?)",
+                         (ref, doc, num, offset, offset + len(text), text))
+        hit = library._quote(conn, "hit")
+        choices = deepseek.candidates(conn, [hit], "像素间距缺失或明确时保留什么？")
+        self.assertEqual([c["text"] for c in choices], [first.replace("\n", " "), second])
+        self.assertEqual([c["evidence_id"] for c in choices], ["previous", "hit"])
+        for c in choices:
+            src = library._quote(conn, c["evidence_id"])
+            self.assertEqual(" ".join(src["text"].split())[slice(*c["span"])], c["text"])
+        self.assertEqual(deepseek.selection("[2,1]", choices, {}), choices[::-1])
+        for line in ["[1] 保留像素值。", "[true]", "[1,1]", "[0]", "[-1]", "[3]", "[1.0]"]:
             with self.assertRaises(deepseek.CloudError):
-                deepseek.excerpt(line, evidence, self.body["question"], {})
+                deepseek.selection(line, choices, {})
+        with self.assertRaises(deepseek.CloudError):
+            deepseek.selection("[1]", choices, {1: (0, 5)})
+
+    async def test_two_ids_and_refusal(self):
+        info = await self.preview()
+        excerpts = info["data"]["evidence"]
+        self.assertGreaterEqual(len(excerpts), 2)
+        async def answer(key, data):
+            yield "[1,2]"
+        with patch.object(deepseek, "stream", answer):
+            events = frames(await self.stream(confirmation=info["confirmation"]))
+        self.assertEqual([event for event, _ in events][-3:], ["delta", "delta", "done"])
+        expected = "\n".join(f"[{c['id']}] {c['text']}" for c in excerpts[:2])
+        self.assertEqual(events[-1][1]["answer"], expected)
+        self.assertEqual((await self.history())[0]["answer"], expected)
+        async def refuse(key, data):
+            yield "[]"
+        with patch.object(deepseek, "stream", refuse):
+            preview = await self.preview()
+            events = frames(await self.stream(confirmation=preview["confirmation"]))
+        self.assertEqual(events[-1][1]["status"], "abstained")
 
     async def test_local_and_clarify(self):
         with patch("med_evidence.streaming.qa.ask", return_value={"answer": "local"}) as run:

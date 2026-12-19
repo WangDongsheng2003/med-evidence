@@ -41,6 +41,10 @@ def _prepare(db, body, search):
     question = state.get("effective", body.question)
     with library._snapshot(db) as conn:
         evidence, retrieved = qa._context(conn, question, search, body.k, 1600)
+        if body.provider == "deepseek" and evidence:
+            evidence = deepseek.candidates(conn, evidence, question)
+            if not evidence:
+                return state, qa._abstain("weak_overlap"), None
     if _identity(db, body) != identity:
         raise sessions.SessionConflict()
     if not evidence:
@@ -49,7 +53,7 @@ def _prepare(db, body, search):
         return state, qa._abstain("unsupported_intent"), None
     data = deepseek.payload(question, evidence)
     binding = deepseek.digest([data, identity, state.get("previous"), state.get("version"),
-                               [e["evidence_id"] for e in evidence]])
+                               [(e["evidence_id"], e.get("span")) for e in evidence]])
     return state, None, (data, evidence, binding)
 
 
@@ -104,16 +108,18 @@ def mount_qa(app, db, worker, model_slot, search, retries):
                     seen, selected, refused = {}, [], False
                     async with asyncio.timeout(90):
                         async for line in deepseek.stream(key, data):
-                            if line == "[]" and not selected and not refused:
+                            items = deepseek.selection(line, evidence, seen)
+                            if not items and not selected and not refused:
                                 refused = True
                                 continue
-                            if refused:
+                            if refused or not items:
                                 raise deepseek.CloudError("回答格式不一致，本轮未保存。")
-                            item, span = deepseek.excerpt(line, evidence, data["question"], seen)
-                            seen[item["id"]] = span
-                            selected.append(item)
-                            if not state.get("parent"):
-                                yield _event("delta", text=qa._render([item])["answer"])
+                            for source in items:
+                                item = source.copy()
+                                seen[item["id"]] = item.pop("span")
+                                selected.append(item)
+                                if not state.get("parent"):
+                                    yield _event("delta", text=qa._render([item])["answer"])
                     if not selected and not refused:
                         raise deepseek.CloudError("云端未返回内容，本轮未保存。")
                     result = qa._render(selected) if selected else qa._abstain("insufficient_evidence")
