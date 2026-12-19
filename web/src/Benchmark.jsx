@@ -3,7 +3,7 @@ import { ChevronRight, Download, Search, ListChecks, X } from 'lucide-react'
 import { Consent } from './Knowledge'
 import { Answer, Busy, Notice } from './shared'
 import { request, streamQA } from './client'
-import { scoreAnswer, verdict } from './scoring'
+import { counts, refusalReason, scoreAnswer, verdict } from './scoring'
 import './benchmark.css'
 
 const pct = n => n == null ? '—' : (n * 100).toFixed(1).replace(/\.0$/, '') + '%'
@@ -35,6 +35,24 @@ function Tables({ data, positives }) {
   </div>
 }
 
+const groups = { regression: '回归题', development: '调试题', holdout: '独立验证题' }
+
+function Refusals({ rows }) {
+  return <div className="evalRefusals">
+    {['BM25', 'RRF'].map(name => {
+      const m = counts(rows, name)
+      return <div key={name}>
+        <b>{name}</b>
+        <span>正确拒答 <b>{m.negatives ? m.rejected + '/' + m.negatives : '—'}</b></span>
+        <span className={m.wrong ? 'warn' : ''}>误答 {m.wrong}</span>
+        <span className={m.missed ? 'warn' : ''}>误拒 {m.positives ? m.missed + '/' + m.positives : '—'}</span>
+        <span>异常 {m.errors}</span>
+        {rows.some(row => row.scores[name].model_called !== undefined) && <span>未调用模型 {m.skipped}</span>}
+      </div>
+    })}
+  </div>
+}
+
 function Badge({ score }) {
   const good = score && (score.outcome === 'correct_refusal' || (score.full_coverage && score.all_phrases))
   return <span className={'evalTag ' + (!score ? '' : good ? 'pass' : 'fail')}>{verdict(score)}</span>
@@ -49,7 +67,8 @@ function Details({ row, open, cloud }) {
       </div>
       {Object.entries(row.scores).map(([name, item]) =>
         <div key={name}><strong>{name} · {seconds(item.ms)}</strong>
-          <p>{item.cited.join('、') || item.reason || '无引用'}</p>
+          <p>{item.cited.join('、') || refusalReason(item.reason) || item.reason || '无引用'}</p>
+          {item.model_called === false && <p>本地预检已拒答，未调用模型。</p>}
           {item.missing_phrases?.length > 0 && <p className="warn">缺少　{item.missing_phrases.join(' · ')}</p>}
           <div className="links">{item.evidence_ids.map((id, i) =>
             <button key={id} className="link" onClick={() => open(id)}>原文 {i+1} ↗</button>)}</div>
@@ -72,6 +91,7 @@ export default function Benchmark({ open }) {
   const [preview, setPreview] = useState(null)
   const [busy, setBusy] = useState('')
   const [filter, setFilter] = useState('all')
+  const [group, setGroup] = useState('all')
   const job = useRef()
   useEffect(() => {
     request('/qa/benchmark').then(setData).catch(e => setError(e.message))
@@ -80,6 +100,15 @@ export default function Benchmark({ open }) {
   if (!data) return error ? <Notice text={error} /> : <Busy text="正在载入评测报告" />
   const positives = data.cases.filter(row => row.relevant.length).length
   const completed = Object.keys(cloud).length
+  const subset = data.cases.filter(row => group === 'all' || row.group === group)
+  const visible = subset.filter(row => {
+    if (filter === 'out') return !row.relevant.length
+    if (filter === 'in') return row.relevant.length
+    if (filter === 'diff') return verdict(row.scores.BM25) !== verdict(row.scores.RRF)
+    if (filter === 'review') return Object.values(row.scores).some(item =>
+      ['false_answer', 'false_refusal', 'error'].includes(item.outcome))
+    return true
+  })
   async function run(index, key = '') {
     if (busy) return
     const row = data.cases[index]
@@ -130,17 +159,24 @@ export default function Benchmark({ open }) {
     <Tables data={data} positives={positives} />
     <p className="evalNote">页召回率按每题命中的参考页比例取平均。MRR 衡量第一条相关结果的排名。短语齐全仅表示命中标注文字，仍需核对上下文。</p>
     <section className="card evalCases">
-      <div className="row"><h2>逐题核对</h2>
+      <div className="row evalControls"><h2>逐题核对 · {visible.length} 题</h2>
+        {data.cases.some(row => row.group) &&
+          <select aria-label="题组" disabled={!!busy} value={group} onChange={e => setGroup(e.target.value)}>
+            <option value="all">全部题组</option>
+            {Object.entries(groups).filter(([key]) => data.cases.some(row => row.group === key))
+              .map(([key, label]) => <option value={key} key={key}>{label}</option>)}
+          </select>}
         <select aria-label="筛选题目" disabled={!!busy} value={filter} onChange={e => setFilter(e.target.value)}>
           <option value="all">全部题目</option><option value="in">有依据题</option>
           <option value="out">库外题</option><option value="diff">两种本地结果不同</option>
+          <option value="review">误答、误拒与异常</option>
         </select>
       </div>
-      <p className="small">展开题目查看原文。DeepSeek 使用 BM25 逐题预览，确认后才发送。无候选时本机直接拒答。结果仅保留在当前页面，刷新前请导出。</p>
+      <Refusals rows={visible} />
+      <p className="small">以上拒答统计随筛选更新。展开查看原文。DeepSeek 先在本机核对候选，依据不足时直接拒答，其余逐题确认后发送。刷新前请导出对照结果。</p>
       <div className="evalLine evalHead"><span>问题</span><span>BM25</span><span>RRF</span><span>DeepSeek</span><span>操作</span></div>
       {data.cases.map((row, i) => {
-        if ((filter === 'out' && row.relevant.length) || (filter === 'in' && !row.relevant.length) ||
-          (filter === 'diff' && verdict(row.scores.BM25) === verdict(row.scores.RRF))) return null
+        if (!visible.includes(row)) return null
         return <article key={i}>
           <div className="evalLine">
             <button className="evalQuestion" aria-expanded={active === i} disabled={!!busy}

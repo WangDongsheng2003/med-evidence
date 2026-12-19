@@ -123,7 +123,7 @@ def _check_follow_up(result, topic, question):
         result["trace"][-1]["missing_parts"] = missing
         result.update(qa._abstain("partial_evidence"))
     else:
-        result.update(qa._render(keep))
+        result.update(qa.review(topic + "，" + question, qa._render(keep)))
     result["trace"][-1]["accepted"] = [c["id"] for c in result["citations"]]
 
 
@@ -166,6 +166,8 @@ def finish(result, *, path, session, question, effective, topic, parent, version
                     effective_question=effective, memory_chars=len(topic or ""))
     if parent and result["status"] == "answered":
         _check_follow_up(result, topic, question)
+    if parent and result.get("reason") == "missing_focus":
+        result.update(qa._abstain("weak_follow_up"))
     if _version(path) != version:
         raise SessionConflict("对话期间索引发生变化，请重新提问")
     record = dict(turn=previous + 1, question=question, from_turn=parent,

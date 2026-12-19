@@ -181,6 +181,7 @@ def run(path: Path, question: str, complete, *, search=search_index, k=3, contex
                 if missing:
                     event["missing_parts"] = missing
                     result = qa._abstain("partial_evidence")
+            result = qa.review(question, result)
             event["accepted"] = [c["id"] for c in result["citations"]]
             return finish(result)
 

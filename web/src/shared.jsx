@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { BookOpenText, X, ArrowUpRight, LoaderCircle, AlertCircle } from 'lucide-react'
 import { request } from './client'
+import { refusalReason } from './scoring'
 
 export function Modal({ title, close, children }) {
   const ref = useRef()
@@ -127,6 +128,8 @@ export function Answer({ data, open }) {
         </div>
       )}
       <div className="answer">{data.answer}</div>
+      {data.status === 'abstained' && refusalReason(data.reason) &&
+        <p className="small usage">{refusalReason(data.reason)}</p>}
       <Usage stats={data.stats} />
       <div className="links">
         {data.citations?.map((c) => (

@@ -25,7 +25,8 @@ def run(db_path, dataset, models, *, k=3):
 
 
 def compare(db_path, dataset, methods, model, k):
-    fingerprint = hashlib.sha256(dataset.read_bytes()).hexdigest()
+    raw = dataset.read_bytes()
+    fingerprint = hashlib.sha256(raw).hexdigest()
     with library._snapshot(db_path) as db:
         meta, names, cases = evaluation._dataset(db, dataset, k)
         cases = [(q, relevant, qa_evaluation._phrases(labels, relevant, i))
@@ -34,6 +35,11 @@ def compare(db_path, dataset, methods, model, k):
             raise ValueError("请至少标注一道有依据的问题")
         records = [dict(query=q, relevant=sorted(relevant), phrases=labels, ranked={}, scores={})
                    for q, relevant, labels in cases]
+        for record, case in zip(records, json.loads(raw.decode("utf-8-sig"))["cases"]):
+            if "group" in case:
+                if case["group"] not in ("regression", "development", "holdout"):
+                    raise ValueError("group 仅支持 regression、development 或 holdout")
+                record["group"] = case["group"]
         retrieval, local = {}, {}
         prepared = {}
         for name, search in methods.items():
@@ -66,17 +72,25 @@ def compare(db_path, dataset, methods, model, k):
         for record, (q, relevant, labels) in zip(records, cases):
             hits, n, retrieval_ms = prepared[name, q]
             model.last_usage = None
+            called = False
+
+            def generate(messages):
+                nonlocal called
+                called = True
+                return model(messages)
+
             start = time.perf_counter()
             try:
-                answer = qa._decide(q, hits, n, model, ["strict"])["strict"]
+                answer = qa._decide(q, hits, n, generate, ["strict"])["strict"]
             except qa.GenerationError:
                 answer = dict(status="failed", reason="generation_error", citations=[])
             elapsed = round(retrieval_ms + 1000 * (time.perf_counter() - start), 2)
             row = qa_evaluation._score(answer, names, relevant, labels)
-            row.update(ms=elapsed, usage=model.last_usage)
+            row.update(ms=elapsed, usage=model.last_usage, model_called=called)
             record["scores"][name] = row
             rows.append(row)
         local[name] = dict(**qa_evaluation._summary(rows),
+                           skipped_model=sum(not r["model_called"] for r in rows),
                            median_ms=round(statistics.median(r["ms"] for r in rows), 2),
                            total_tokens=sum(sum(r["usage"].values()) for r in rows if r["usage"]))
     if fingerprint != hashlib.sha256(dataset.read_bytes()).hexdigest():

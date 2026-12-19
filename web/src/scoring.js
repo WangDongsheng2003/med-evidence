@@ -4,7 +4,8 @@ export function scoreAnswer(row, result, documents) {
   const pages = [...new Set(result.citations.map(c => sources.get(c.sha256) + '#' + c.page))]
   const positive = row.relevant.length > 0
   const refused = result.status === 'abstained' &&
-    ['insufficient_evidence', 'no_hits', 'weak_overlap', 'unsupported_intent'].includes(result.reason)
+    ['insufficient_evidence', 'no_hits', 'weak_overlap', 'unsupported_intent',
+      'missing_focus', 'missing_value'].includes(result.reason)
   const outcome = result.status === 'answered' ? positive ? 'answered' : 'false_answer'
     : refused ? positive ? 'false_refusal' : 'correct_refusal' : 'error'
   const full = positive && row.relevant.every(page => pages.includes(page))
@@ -25,4 +26,30 @@ export function verdict(score) {
   if (!score.full_coverage) return '页未齐'
   if (!score.all_phrases) return '缺短语'
   return score.exact_pages ? '完全匹配' : '含额外页'
+}
+
+export function refusalReason(reason) {
+  return ({
+    missing_focus: '检索结果与主题相关，但没有覆盖问题中的一段关键信息。请核对文献范围，或用原文里的术语提问。',
+    missing_value: '没有找到能核对的具体值。请检查资料是否只列出了字段名。',
+    unsupported_intent: '现有片段没有说明你询问的操作或服务。',
+    weak_overlap: '问题和原文的共同用词不足，请尝试文献中的关键词。',
+    insufficient_evidence: '模型没有选出足够的依据。',
+    no_hits: '在当前范围内没有检索到相关片段。',
+    generation_error: '模型生成失败或输出未完成，未计作拒答。',
+    partial_evidence: '只找到部分问题的依据，建议拆开提问。',
+    weak_follow_up: '引文无法同时支持上文条件和追问。',
+  })[reason]
+}
+
+export function counts(rows, method) {
+  const outcomes = rows.map(row => row.scores[method].outcome)
+  const count = name => outcomes.filter(value => value === name).length
+  const positives = rows.filter(row => row.relevant.length).length
+  return {
+    positives, negatives: rows.length - positives,
+    rejected: count('correct_refusal'), missed: count('false_refusal'),
+    errors: count('error'), wrong: count('false_answer'),
+    skipped: rows.filter(row => row.scores[method].model_called === false).length,
+  }
 }

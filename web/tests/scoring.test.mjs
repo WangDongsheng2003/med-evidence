@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { scoreAnswer, verdict } from '../src/scoring.js'
+import { counts, refusalReason, scoreAnswer, verdict } from '../src/scoring.js'
 
 const docs = { manual: 'hash' }
 const row = { relevant: ['manual#2'], phrases: ['required text'] }
@@ -20,4 +20,19 @@ test('errors cannot count as refusals', () => {
   assert.equal(check('abstained', 'no_hits'), '正确拒答')
   assert.equal(check('abstained', 'invalid_citation'), '执行异常')
   assert.equal(check('answered'), '误答')
+})
+
+test('support checks count as refusals, skipped calls are counted separately', () => {
+  const rows = []
+  for (const reason of ['missing_value', 'missing_focus']) {
+    const result = {status:'abstained', reason, citations:[]}
+    assert.ok(refusalReason(reason))
+    for (const test of [row, { relevant: [], phrases: [] }]) {
+      const score = scoreAnswer(test, result, docs)
+      rows.push({ ...test, scores: { BM25: {...score, model_called:reason === 'missing_focus'} } })
+    }
+  }
+  assert.deepEqual(counts(rows, 'BM25'), {
+    positives:2, negatives:2, rejected:2, missed:2, errors:0, wrong:0, skipped:2,
+  })
 })

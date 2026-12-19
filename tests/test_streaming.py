@@ -88,6 +88,35 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(denied.status_code, 403)
             remote.assert_not_called()
 
+    async def test_missing_value_stops_before_cloud_and_before_local_inference(self):
+        self.body["question"] = "像素间距缺失时保留什么？手册的联系邮箱是什么？"
+        with patch.object(deepseek, "stream") as remote, patch("med_evidence.streaming.qa.ask") as local:
+            self.assertEqual(await self.preview(), {"offline": True})
+            for provider in ("deepseek", "local"):
+                events = frames(await self.stream(provider=provider, session=None))
+                self.assertFalse(any(k == "delta" for k, _ in events))
+                result = events[-1][1]
+                self.assertEqual(result["reason"], "missing_value")
+                self.assertEqual(result["stats"]["provider"], "offline")
+                self.assertEqual(result["citations"], [])
+            remote.assert_not_called()
+            local.assert_not_called()
+
+    async def test_cloud_cannot_stream_unverified_selection(self):
+        self.body["question"] = "像素间距的联系邮箱是什么？"
+        choices = [dict(id=1, evidence_id="a", span=(0, 1), text="像素间距的联系邮箱未填。"),
+                   dict(id=2, evidence_id="b", span=(0, 1), text="像素间距的联系邮箱为 help@example.org。")]
+        async def select(key, data, usage):
+            yield "[1]"
+        with patch.object(deepseek, "candidates", return_value=choices), patch.object(deepseek, "stream", select):
+            info = await self.preview()
+            events = frames(await self.stream(confirmation=info["confirmation"]))
+            self.assertFalse(any(k == "delta" for k, _ in events))
+            result = events[-1][1]
+            self.assertEqual(result["reason"], "missing_value")
+            self.assertEqual(result["trace"][-1]["accepted"], [])
+            self.assertEqual((await self.history())[0]["evidence_ids"], [])
+
     async def test_invalid_or_interrupted_never_saved(self):
         info = await self.preview()
         for suffix in ("[99]", "[1] 改写的原文。", "", "[]"):

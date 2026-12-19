@@ -9,7 +9,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import Field
 
-from . import agent, deepseek, library, qa, sessions
+from . import agent, deepseek, library, qa, sessions, support
 from .api import FilteredSearch, SessionName
 from .catalog import restrict
 
@@ -52,6 +52,8 @@ def _prepare(db, body, search):
         return state, qa._abstain("context_too_small" if retrieved else "no_hits"), None
     if not any(qa.supported_intent(question, e["text"]) for e in evidence):
         return state, qa._abstain("unsupported_intent"), None
+    if reason := support.reason(question, evidence):
+        return state, qa._abstain(reason), None
     data = deepseek.payload(question, evidence)
     binding = deepseek.digest([data, identity, state.get("previous"), state.get("version"),
                                [(e["evidence_id"], e.get("span")) for e in evidence]])
@@ -115,6 +117,7 @@ def mount_qa(app, db, worker, model_slot, search, retries):
                         return
                     yield _event("status", text="等待 DeepSeek 选句，逐条核对原文")
                     seen, selected, refused = {}, [], False
+                    released = 0
                     async with asyncio.timeout(90):
                         async for line in deepseek.stream(key, data, usage):
                             items = deepseek.selection(line, evidence, seen)
@@ -127,11 +130,17 @@ def mount_qa(app, db, worker, model_slot, search, retries):
                                 item = source.copy()
                                 seen[item["id"]] = item.pop("span")
                                 selected.append(item)
-                                if not state.get("parent"):
-                                    yield _event("delta", text=qa._render([item])["answer"])
+                            # Hold partial selections until the selected set covers the question.
+                            if not state.get("parent") and not support.reason(data["question"], selected):
+                                for verified in selected[released:]:
+                                    yield _event("delta", text=qa._render([verified])["answer"])
+                                released = len(selected)
                     if not selected and not refused:
                         raise deepseek.CloudError("云端未返回内容，本轮未保存。")
                     result = qa._render(selected) if selected else qa._abstain("insufficient_evidence")
+                    result = qa.review(data["question"], result)
+                    if result["status"] != "answered":
+                        seen.clear()
                     result.update(policy="strict", extracts=seen, trace=[
                         dict(tool="search"), dict(tool="answer", accepted=list(seen))])
                 elif prepared:

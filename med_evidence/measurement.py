@@ -102,6 +102,8 @@ def explain(db: Path, facts, complete, *, search=search_index, k=3, context_char
                     trace=[dict(tool="measure", rule=key)], steps=1, evidence_chars=0)
     result = agent.run(db, question, complete, search=search, k=k, context_chars=context_chars,
                        retries=retries, allow_pages=allow_pages)
+    if result.get("reason") == "missing_focus":
+        result.update(qa._abstain("rule_not_found"))
     if result["status"] == "answered":
         # Check the whole rule, not just shared tokens such as "面积".
         matches = []

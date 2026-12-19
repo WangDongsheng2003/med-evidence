@@ -14,6 +14,7 @@ class ExperimentTests(unittest.TestCase):
         library.sync(db, Path("examples"))
         source = json.loads(Path("examples/evaluation.json").read_text(encoding="utf-8"))
         source["cases"] = [source["cases"][0], dict(query="xyz987654", relevant={})]
+        source["cases"][0]["group"] = "holdout"
         dataset = root / "dataset.json"
         dataset.write_text(json.dumps(source))
         calls = []
@@ -32,6 +33,10 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(report["local"]["BM25"]["errors"], 1)
         self.assertEqual(report["local"]["RRF"]["correct_refusals"], 1)
         self.assertEqual(report["local"]["BM25"]["total_tokens"], 11)
+        self.assertEqual(report["local"]["BM25"]["skipped_model"], 1)
+        self.assertEqual(report["cases"][0]["group"], "holdout")
+        self.assertTrue(report["cases"][0]["scores"]["BM25"]["model_called"])
+        self.assertFalse(report["cases"][1]["scores"]["RRF"]["model_called"])
         self.assertEqual(report["local"]["BM25"]["full_coverage_rate"], 0)
         path = root / "report.json"
         path.write_text(json.dumps(report))

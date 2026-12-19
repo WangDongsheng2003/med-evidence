@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 import sys
 
+from . import support
 from .index import search_index, terms, validate_query
 from .library import _quote, _snapshot
 
@@ -159,7 +160,16 @@ def _validate(raw, evidence, question, policy="strict"):
         return _abstain("invalid_response")
     if not ids:
         return _abstain("insufficient_evidence")
-    return _extract(ids, evidence, question, policy)
+    return review(question, _extract(ids, evidence, question, policy))
+
+
+def review(question, result):
+    """Check only the evidence actually cited, after ID and tool validation."""
+    if result["status"] == "answered":
+        reason = support.reason(question, result["citations"])
+        if reason:
+            return _abstain(reason)
+    return result
 
 
 # Domain words alone do not establish that a document explains an operation.
@@ -213,6 +223,8 @@ def _decide(question, evidence, retrieved, generate, policies):
         return {p: dict(**info, **result) for p in policies}
     if not any(supported_intent(question, item["text"]) for item in evidence):
         return {p: dict(**info, **_abstain("unsupported_intent")) for p in policies}
+    if reason := support.reason(question, evidence):
+        return {p: dict(**info, **_abstain(reason)) for p in policies}
     messages = _messages(question, evidence)
     if generate is None:
         return {p: dict(**info, status="preview", messages=messages, evidence=evidence)

@@ -18,6 +18,20 @@
 .evalNote {margin:14px 2px 23px}
 .evalCases>.small {margin:0 21px 16px;line-height:1.65}
 .evalCases>.row {padding-bottom:10px}
+.evalControls {flex-wrap:wrap;gap:8px}
+.evalControls h2 {margin-right:auto}
+.evalRefusals {margin:4px 20px 14px;padding:9px 14px;background:#f0f7f7;border-radius:9px;font-size:13px;line-height:1.8}
+.evalRefusals>div {display:flex;gap:3px 18px;flex-wrap:wrap}
+.evalRefusals>div>b {min-width:46px;color:var(--teal)}
+.evalRefusals span {min-width:85px}
+.evalRefusals span:first-of-type {min-width:116px}
+@media(max-width:640px){
+  .evalControls h2 {width:100%}
+  .evalControls select {flex:1;min-width:0}
+  .evalRefusals {margin:4px 14px 12px}
+  .evalRefusals>div {display:grid;grid-template-columns:1fr 1fr;gap:1px 8px}
+  .evalRefusals>div+div {margin-top:6px;border-top:1px solid #d7e5e6;padding-top:5px}
+}
 .evalCases select {font-size:13px;max-width:55%}
 .evalLine {display:grid;grid-template-columns:minmax(0,1fr) repeat(3,94px) 58px;gap:10px;align-items:center;padding:11px 20px;text-align:center}
 .evalHead span:first-child {text-align:left;padding-left:22px}
