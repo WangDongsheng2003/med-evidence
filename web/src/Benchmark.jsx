@@ -3,7 +3,7 @@ import { ChevronRight, Download, Search, ListChecks, X } from 'lucide-react'
 import { Consent } from './Knowledge'
 import { Answer, Busy, Notice, PartChecks, Subqueries, Supplementary } from './shared'
 import { request, streamQA } from './client'
-import { baselineChange, counts, coverageCounts, foldedReference, partTotals, refusalReason, routeComparison, scoreAnswer, verdict } from './scoring'
+import { baselineChange, counts, coverageCounts, foldedReference, holdoutCounts, partTotals, refusalReason, routeComparison, scoreAnswer, verdict } from './scoring'
 import './benchmark.css'
 
 const pct = n => n == null ? '—' : (n * 100).toFixed(1).replace(/\.0$/, '') + '%'
@@ -38,6 +38,28 @@ function Tables({ data, positives }) {
 
 const groups = { regression: '回归题', development: '调试题', holdout: '独立验证题',
   double: '双页题', triple: '三页题', cross: '跨文献题', exception: '否定与例外题' }
+
+const validationGroups = { single: '单页题', multi: '多页题', unknown: '全无依据', mixed: '部分有依据' }
+const isValidation = data => data.cases.every(row => row.group === 'holdout' && validationGroups[row.validation_group])
+
+function Holdout({ data }) {
+  return <section className="card holdout">
+    <div className="evidenceCheck">
+      <strong>独立验证 · 按题型核对</strong>
+      <div className="tableScroll"><table>
+        <thead><tr><th>检索方案</th>{Object.entries(validationGroups).map(([key, title]) =>
+          <th key={key}>{title}<br />{['single','multi'].includes(key) ? '原文齐全' : '正确拒答'}</th>)}</tr></thead>
+        <tbody>{['BM25', 'RRF'].map(method =>
+          <tr key={method}><th>{method}</th>{Object.keys(validationGroups).map(group => {
+            const { passed, total } = holdoutCounts(data.cases, method, group)
+            return <td key={group}>{total ? passed + '/' + total : '—'}</td>
+          })}</tr>)}</tbody>
+      </table></div>
+      <p>按全部验证题统计。前两列要求主引用包含每个标注页的目标原文。后两列按整题拒答计分，异常不算正确拒答。</p>
+      <p>题集指纹 {data.dataset.slice(0, 12)} · 可在下方按题型查看具体结果。</p>
+    </div>
+  </section>
+}
 
 function RouteCheck({ rows, anchored }) {
   const positives = rows.filter(row => row.relevant.length && (!anchored || row.anchors))
@@ -127,7 +149,7 @@ function Details({ row, open, cloud }) {
       <div><strong>标注依据</strong>
         {row.anchors ? row.relevant.map((key, i) =>
           <p key={key}><b>依据 {i+1}</b>　{key}<br />“{row.anchors[key]}”</p>) : <>
-          <p>{row.relevant.join('、') || '库外问题，应拒答'}</p>
+          <p>{row.relevant.join('、') || (row.validation_group === 'mixed' ? '只有部分依据，整题应拒答' : '库外问题，应拒答')}</p>
           {row.phrases.length > 0 && <p>关键短语　{row.phrases.join(' · ')}</p>}
         </>}
       </div>
@@ -193,7 +215,8 @@ export default function Benchmark({ open }) {
   const routed = compare && data.cases.every(row => row.original_ranked && row.scores.BM25.split_only)
   const verified = data.cases.every(row => row.scores.BM25.part_checks)
   const focused = data.cases.some(row => row.scores.BM25.supplementary)
-  const subset = data.cases.filter(row => group === 'all' || row.group === group)
+  const validation = isValidation(data)
+  const subset = data.cases.filter(row => group === 'all' || (validation ? row.validation_group : row.group) === group)
   const visible = subset.filter(row => {
     if (filter === 'out') return !row.relevant.length
     if (filter === 'split') return row.subqueries?.length
@@ -267,7 +290,7 @@ export default function Benchmark({ open }) {
   return <div className="evaluation">
     <div className="intro">
       <div><h1>问答评测</h1>
-        <p>{Object.keys(data.documents).length} 份文献 · {positives} 道有依据题 · {data.cases.length - positives} 道库外题</p></div>
+        <p>{Object.keys(data.documents).length} 份文献 · {positives} 道有依据题 · {data.cases.length - positives} 道应拒答题</p></div>
       {reports.length > 1 && <select aria-label="评测报告" disabled={!!busy || !!preview} value={report}
         onChange={e => {
           setReport(Number(e.target.value))
@@ -277,11 +300,12 @@ export default function Benchmark({ open }) {
           setError('')
         }}>
         {reports.map((item, i) => <option key={i} value={i}>
-          {i+1} · {item.cases.some(row => row.anchors) ? '逐页原文评测' : '常规评测'}（{item.cases.length} 题）
+          {i+1} · {isValidation(item) ? '独立验证' : item.cases.some(row => row.anchors) ? '逐页原文评测' : '常规评测'}（{item.cases.length} 题）
         </option>)}
       </select>}
       <button className="secondary" disabled={!completed} onClick={download}><Download />导出对照结果 ({completed})</button>
     </div>
+    {validation && <Holdout data={data} />}
     <Tables data={data} positives={positives} />
     <p className="evalNote">页齐全表示主引用覆盖所有标注页，完全匹配还要求没有多引页。补充来源不参与计分。命中标注文字仍需核对上下文。</p>
     <section className="card evalCases">
@@ -289,12 +313,13 @@ export default function Benchmark({ open }) {
         {data.cases.some(row => row.group) &&
           <select aria-label="题组" disabled={!!busy} value={group} onChange={e => setGroup(e.target.value)}>
             <option value="all">全部题组</option>
-            {Object.entries(groups).filter(([key]) => data.cases.some(row => row.group === key))
+            {Object.entries(validation ? validationGroups : groups)
+              .filter(([key]) => data.cases.some(row => (validation ? row.validation_group : row.group) === key))
               .map(([key, label]) => <option value={key} key={key}>{label}</option>)}
           </select>}
         <select aria-label="筛选题目" disabled={!!busy} value={filter} onChange={e => setFilter(e.target.value)}>
           <option value="all">全部题目</option><option value="in">有依据题</option>
-          <option value="out">库外题</option><option value="diff">两种本地结果不同</option>
+          <option value="out">应拒答题</option><option value="diff">两种本地结果不同</option>
           <option value="review">误答、误拒与异常</option>
           <option value="multi">多页标注题</option>
           {(routed || verified) && <option value="split">已拆解问题</option>}

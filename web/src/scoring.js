@@ -118,6 +118,17 @@ export function baselineChange(rows, method) {
   }
 }
 
+export function holdoutCounts(rows, method, group) {
+  const subset = rows.filter(row => row.validation_group === group)
+  const passed = subset.filter(row => {
+    const score = row.scores[method]
+    if (!row.relevant.length) return score.outcome === 'correct_refusal'
+    const matched = score.coverage?.primary?.matched || []
+    return score.outcome === 'answered' && row.relevant.every(page => matched.includes(page))
+  })
+  return { passed: passed.length, total: subset.length }
+}
+
 export function counts(rows, method) {
   const outcomes = rows.map(row => row.scores[method].outcome)
   const count = name => outcomes.filter(value => value === name).length

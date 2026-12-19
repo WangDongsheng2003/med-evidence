@@ -524,6 +524,22 @@ python -m med_evidence.experiment examples/evaluation.json --db local/study.sqli
 python -m med_evidence.experiment examples/evaluation.json --db local/study.sqlite3 --verify-parts --retrieval-baseline local/routed.json --out local/verified.json
 ```
 
+### 用新题做独立验证
+
+评测前固定代码、模型、文档和切分设置。另建一份题集，每题设为 `"group": "holdout"`。有完整依据的题用 `relevant` 标页，给每个标注页设置 `anchors` 原文。没有完整依据的题使用空的 `relevant` 和 `phrases`，其中只有部分子问题能回答的题单独记录题号。题号从 1 开始，分组由出题时的标注决定，模型是否成功拆题不影响分组。
+
+例如，第 5、6 题只有部分依据，历史题集位于 `local/previous.json`。先查重，运行本地评测，最后生成用于展示的报告副本。多份历史题集可重复传入 `--previous`。
+
+```powershell
+python -m med_evidence.holdout local/holdout.json --previous local/previous.json --mixed 5 6
+python -m med_evidence.experiment local/holdout.json --db local/study.sqlite3 --verify-parts --out local/raw.json
+python -m med_evidence.holdout local/holdout.json --previous local/previous.json --mixed 5 6 --report local/raw.json --out local/labeled.json
+```
+
+查重会忽略大小写、全半角、空白和标点，检查题目是否重复、标注短语是否与历史短语相同。语义相近的问题仍需人工核对。保存题集摘要和部分有依据题的编号，两次执行保持一致。题集摘要只涵盖文件内容，不含命令行参数。
+
+展示前会核对题集 SHA-256、文献、题序和标注，保留原始报告。将 `local/labeled.json` 传给服务的 `--evaluation-report`，工作台会按单页、多页、全无依据、部分有依据分组。前两组看最终主引用是否包含每个指定页的原文，后两组看是否正确拒答。分开看检索命中、最终引用和拒答表现，不能把页命中当作答案正确。用已看过的失败题改规则后，应另准备新题复核。
+
 ### 证据不足时怎样处理
 
 单次问答与工作台会先检查当前候选，再检查模型最终引用的原文。普通 Agent 在核准回读编号后检查引用，多轮追问还会在筛选上文条件后复核。检查只读取问题和对应片段，评测标注不参与判断。

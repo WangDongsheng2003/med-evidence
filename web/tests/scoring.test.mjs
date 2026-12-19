@@ -1,10 +1,29 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { baselineChange, counts, coverageCounts, foldedReference, partTotals, refusalReason, routeComparison, scoreAnswer, verdict } from '../src/scoring.js'
+import { baselineChange, counts, coverageCounts, foldedReference, holdoutCounts, partTotals, refusalReason, routeComparison, scoreAnswer, verdict } from '../src/scoring.js'
 
 const docs = { manual: 'hash' }
 const row = { relevant: ['manual#2'], phrases: ['required text'] }
 const citation = { sha256: 'hash', page: 2, text: 'required\ntext' }
+
+test('holdout groups require complete page excerpts or an explicit refusal', () => {
+  const scored = (validation_group, relevant, outcome, matched=[]) => ({
+    validation_group, relevant, scores: { BM25: {outcome, coverage:{primary:{matched}}} },
+  })
+  const pages=['a#1','a#2']
+  const sample=[
+    scored('multi', pages, 'answered', pages),
+    scored('multi', pages, 'answered', ['a#1','a#3']),
+    scored('multi', pages, 'false_refusal'),
+    scored('unknown', [], 'false_answer'),
+    scored('mixed', [], 'correct_refusal'),
+    scored('mixed', [], 'error'),
+  ]
+  assert.deepEqual(holdoutCounts(sample,'BM25','multi'), {passed:1,total:3})
+  assert.deepEqual(holdoutCounts(sample,'BM25','mixed'), {passed:1,total:2})
+  assert.deepEqual(holdoutCounts(sample,'BM25','unknown'), {passed:0,total:1})
+  assert.deepEqual(holdoutCounts(sample,'BM25','single'), {passed:0,total:0})
+})
 
 test('extra calls count only after an initial attempt, negative rows stay out of coverage', () => {
   const row = {relevant:['doc#3'], anchors:{'doc#3':'text'},
