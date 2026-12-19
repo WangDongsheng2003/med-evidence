@@ -4,7 +4,7 @@ from pathlib import Path
 from statistics import mean
 
 from .index import search_index, validate_query
-from .library import _snapshot
+from .library import _settings, _snapshot
 
 
 def score(relevant: set[str], ranked: list[str]) -> dict:
@@ -56,7 +56,6 @@ def _dataset(db, dataset, k):
         raise ValueError("cases 必须是非空问题列表")
     documents = data.get("documents")
     names = _validate_documents(db, documents)
-    size, overlap = db.execute("SELECT chunk_size, overlap FROM med_evidence_v1").fetchone()
     seen = set()
     cases = []
     for number, case in enumerate(data["cases"], 1):
@@ -69,7 +68,7 @@ def _dataset(db, dataset, k):
         seen.add(query)
         relevant = _labels(db, documents, case.get("relevant"), number)
         cases.append((query, relevant, case.get("phrases", [])))
-    return dict(k=k, chunk_size=size, overlap=overlap, documents=documents), names, cases
+    return dict(k=k, **_settings(db), documents=documents), names, cases
 
 
 def evaluate(path: Path, dataset: Path, k: int = 3, *, search=search_index) -> dict:

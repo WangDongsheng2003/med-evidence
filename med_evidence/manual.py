@@ -68,17 +68,22 @@ class Passage:
     text: str
 
 
-def extract_passages(raw: bytes, version: str, chunk_size: int, overlap: int):
+def extract_passages(raw: bytes, version: str, chunk_size: int, overlap: int, *,
+                     reading_order="visual"):
     """Extract page offsets and citations without creating a search index."""
     import pymupdf
 
+    if reading_order not in ("visual", "native"):
+        raise ValueError("未知的 PDF 阅读顺序")
     passages = {}
     empty_pages = []
     with pymupdf.open(stream=raw, filetype="pdf") as pdf:
         if not pdf.is_pdf or pdf.needs_pass or len(pdf) > 500:
             raise ValueError("Expected an unlocked PDF of at most 500 pages")
         for number, page in enumerate(pdf, 1):
-            text = page.get_text("text", sort=True)
+            # Some journal PDFs already store complete columns in order.
+            # Sorting those lines by height would interleave unrelated paragraphs.
+            text = page.get_text("text", sort=reading_order == "visual")
             if not text.strip():
                 empty_pages.append(number)
             for start, end in spans(text, chunk_size, overlap=overlap):

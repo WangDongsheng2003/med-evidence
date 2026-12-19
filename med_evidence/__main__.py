@@ -34,6 +34,8 @@ def main():
     read.add_argument("evidence_id")
     sync = commands.add_parser("sync", help="将目录中的 PDF 增量同步到索引")
     sync.add_argument("directory", type=Path)
+    sync.add_argument("--reading-order", choices=("visual", "native"), default="visual",
+                      help="visual 按页面位置排序，native 保留 PDF 内部文字顺序，适用于按栏存储的期刊")
     query = commands.add_parser("query", help="检索已同步的全部 PDF")
     query.add_argument("query")
     query.add_argument("-k", type=int, default=3)
@@ -187,7 +189,7 @@ def main():
                 del result["cases"]
         elif args.action == "sync":
             result = library.sync(args.db, args.directory, chunk_size=args.chunk_size,
-                                  overlap=args.overlap)
+                                  overlap=args.overlap, reading_order=args.reading_order)
         elif args.action == "query":
             result = library.query(args.db, args.query, args.k, search=retrieve)
         elif args.action == "show":

@@ -134,6 +134,11 @@ class SessionTests(unittest.TestCase):
         library.sync(self.db, self.docs)
         self.assertEqual(self.chat(NEXT)["reason"], "missing_context")
 
+    def test_reading_order_is_part_of_session_version(self):
+        self.chat(FIRST)
+        library.sync(self.db, self.docs, chunk_size=60, overlap=10, reading_order="native")
+        self.assertEqual(self.chat(NEXT)["reason"], "missing_context")
+
     def test_concurrent_write_preserves_only_the_committed_turn(self):
         def nested(messages, schema):
             if not json.loads(messages[1]["content"])["opened"]:

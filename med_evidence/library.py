@@ -11,7 +11,8 @@ from .index import FTS_SCHEMA, search_index, terms
 from .manual import LIMIT, check_window, extract_passages
 
 _SCHEMA = (
-    "CREATE TABLE med_evidence_v1(root TEXT, chunk_size INTEGER, overlap INTEGER)",
+    """CREATE TABLE med_evidence_v1(root TEXT, chunk_size INTEGER, overlap INTEGER,
+                                   reading_order TEXT NOT NULL DEFAULT 'visual')""",
     "CREATE TABLE documents(hash TEXT PRIMARY KEY, empty_pages TEXT NOT NULL)",
     "CREATE TABLE sources(name TEXT PRIMARY KEY, hash TEXT NOT NULL REFERENCES documents)",
     "CREATE INDEX source_hash ON sources(hash)",
@@ -47,8 +48,8 @@ def _snapshot(path: Path, *, mode="ro"):
         yield db
 
 
-def _insert(db, raw, digest, chunk_size, overlap):
-    passages, empty = extract_passages(raw, digest, chunk_size, overlap)
+def _insert(db, raw, digest, chunk_size, overlap, reading_order):
+    passages, empty = extract_passages(raw, digest, chunk_size, overlap, reading_order=reading_order)
     db.execute("INSERT INTO documents VALUES (?, ?)", (digest, json.dumps(empty)))
     for p in passages.values():
         row = db.execute(
@@ -59,27 +60,33 @@ def _insert(db, raw, digest, chunk_size, overlap):
                    (row.lastrowid, p.evidence_id, " ".join(terms(p.text))))
 
 
-def sync(path: Path, directory: Path, *, chunk_size=400, overlap=0) -> dict:
+def sync(path: Path, directory: Path, *, chunk_size=400, overlap=0, reading_order="visual") -> dict:
     started = perf_counter()
     check_window(chunk_size, overlap)
+    if reading_order not in ("visual", "native"):
+        raise ValueError("未知的 PDF 阅读顺序")
     root = directory.resolve(strict=True)
     if not root.is_dir():
         raise ValueError("请指定 PDF 目录")
     if path.suffix.lower() == ".pdf":
         raise ValueError("请将索引与 PDF 文件分开保存")
     with _snapshot(path, mode="rwc") as db:
-        config = db.execute("SELECT root, chunk_size, overlap FROM med_evidence_v1").fetchone()
+        # Older snapshots used visual order exclusively. Migrate on write so
+        # existing read-only databases and their session versions stay valid.
+        if not any(row[1] == "reading_order" for row in db.execute("PRAGMA table_info(med_evidence_v1)")):
+            db.execute("ALTER TABLE med_evidence_v1 ADD COLUMN reading_order TEXT NOT NULL DEFAULT 'visual'")
+        config = db.execute("SELECT root, chunk_size, overlap, reading_order FROM med_evidence_v1").fetchone()
         if config and Path(config[0]) != root:
             raise ValueError("索引已绑定其他目录，请为当前目录指定新的 --db 路径")
         old = dict(db.execute("SELECT name, hash FROM sources"))
-        rebuild = bool(config and config[1:] != (chunk_size, overlap))
+        rebuild = bool(config and config[1:] != (chunk_size, overlap, reading_order))
         if rebuild:
             db.execute("DELETE FROM sources")
             db.execute("DELETE FROM documents")
             db.execute("DELETE FROM med_evidence_v1")
         if not config or rebuild:
-            db.execute("INSERT INTO med_evidence_v1 VALUES (?, ?, ?)",
-                       (str(root), chunk_size, overlap))
+            db.execute("INSERT INTO med_evidence_v1 VALUES (?, ?, ?, ?)",
+                       (str(root), chunk_size, overlap, reading_order))
 
         known = {r[0] for r in db.execute("SELECT hash FROM documents")}
         current = {}
@@ -94,7 +101,7 @@ def sync(path: Path, directory: Path, *, chunk_size=400, overlap=0) -> dict:
             digest = sha256(raw).hexdigest()
             if digest not in known:
                 try:
-                    _insert(db, raw, digest, chunk_size, overlap)
+                    _insert(db, raw, digest, chunk_size, overlap, reading_order)
                 except (ValueError, RuntimeError) as exc:
                     raise ValueError(f"无法解析 {file.name}，同步已取消") from exc
                 known.add(digest)
@@ -116,14 +123,24 @@ def sync(path: Path, directory: Path, *, chunk_size=400, overlap=0) -> dict:
                 sync_ms=round((perf_counter() - started) * 1000, 3))
 
 
+def _settings(db):
+    # Preserve the original metadata format for visual order, including
+    # read-only snapshots created before the reading_order column existed.
+    row = db.execute("SELECT * FROM med_evidence_v1")
+    config = dict(zip((field[0] for field in row.description), row.fetchone()))
+    result = dict(chunk_size=config["chunk_size"], overlap=config["overlap"])
+    if config.get("reading_order", "visual") != "visual":
+        result["reading_order"] = config["reading_order"]
+    return result
+
+
 def documents(path: Path) -> dict:
     with _snapshot(path) as db:
-        size, overlap = db.execute("SELECT chunk_size, overlap FROM med_evidence_v1").fetchone()
         rows = db.execute("""SELECT name, hash, empty_pages FROM sources
                              JOIN documents USING(hash) ORDER BY name""")
         files = [dict(document=name, sha256=digest, pages_without_text=json.loads(empty))
                  for name, digest, empty in rows]
-        return dict(chunk_size=size, overlap=overlap, files=files)
+        return dict(**_settings(db), files=files)
 
 
 class EvidenceNotFound(ValueError):

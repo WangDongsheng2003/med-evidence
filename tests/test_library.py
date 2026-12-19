@@ -39,6 +39,39 @@ class LibraryTests(unittest.TestCase):
     def hits(self, query, k=3):
         return library.query(self.db, query, k)["hits"]
 
+    def test_native_column_order_and_offsets(self):
+        with pymupdf.open() as pdf:
+            page = pdf.new_page()
+            for x, prefix in ((40, "left"), (310, "right")):
+                page.insert_text((x, 50), prefix + "first")
+                page.insert_text((x, 110), prefix + "last")
+            self.a.write_bytes(pdf.tobytes())
+        self.sync()
+        self.assertTrue(self.sync(reading_order="native")["rebuilt"])
+        self.assertEqual(library.documents(self.db)["reading_order"], "native")
+        hit, = self.hits("leftfirst")
+        quote = library.show(self.db, hit["evidence_id"])
+        self.assertEqual(quote["page"], 1)
+        self.assertEqual(quote["text"].split(), ["leftfirst", "leftlast", "rightfirst", "rightlast"])
+        self.assertEqual(quote["end"] - quote["start"], len(quote["text"]))
+        self.assertEqual(self.sync(reading_order="native")["parsed"], 0)
+        self.assertTrue(self.sync()["rebuilt"])
+
+    def test_old_visual_snapshot_migrates_without_reindexing(self):
+        write_pdf(self.a, "original")
+        self.sync()
+        before = library.documents(self.db)
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("ALTER TABLE med_evidence_v1 RENAME TO previous_config")
+            db.execute("CREATE TABLE med_evidence_v1 AS SELECT root, chunk_size, overlap FROM previous_config")
+            db.execute("DROP TABLE previous_config")
+        self.assertEqual(library.documents(self.db), before)
+        self.assertEqual(self.sync()["parsed"], 0)
+        self.assertEqual(library.documents(self.db), before)
+        with self.assertRaises(ValueError):
+            self.sync(reading_order="wrong")
+        self.assertTrue(self.sync(reading_order="native")["rebuilt"])
+
     def test_global_ranking_and_reuse(self):
         write_pdf(self.a, "common alpha beta gamma delta")
         write_pdf(self.b, "common common common")

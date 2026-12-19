@@ -100,6 +100,8 @@ python -m med_evidence open examples/manual.pdf $result.hits[0].evidence_id
 
 经常检索同一批资料时，先用 `sync` 建库。以下命令可以分别在不同进程中执行。
 
+默认 `--reading-order visual` 按页面位置排序。如果双栏文章被逐行交错读取，而 PDF 内部按栏目存储，可以为这批文档指定 `sync 资料目录 --reading-order native --db local/journal.sqlite3`。该选项保留文件内部文字顺序，不自动识别版面。请对照原页抽查段落、表格和图注。偏移量对应所选模式提取的页内文本。再次同步时保持相同选项，切换模式会重建索引，需要重新运行 `embed` 才能使用向量检索。
+
 ```powershell
 python -m med_evidence sync examples
 python -m med_evidence list
