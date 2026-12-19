@@ -71,6 +71,12 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             if status == 200:
                 self.assertEqual(r.json()["citations"][0]["page"], 2)
 
+    async def test_ask_reports_output_limit(self):
+        self.worker.side_effect = qa.OutputLimit
+        response = await self.client.post("/ask", json={"question": QUESTION})
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["detail"], str(qa.OutputLimit()))
+
     async def test_session_history_and_page_filter(self):
         self.worker.complete.side_effect = [READ, ANSWER, READ, ANSWER]
         params = dict(question=QUESTION, session="demo", k=1)

@@ -84,8 +84,8 @@ def mount_qa(app, db, worker, model_slot, search, retries):
         return dict(data=data, confirmation=binding, model=deepseek.MODEL)
 
     def local(body, question, scoped, usage):
-        def complete(messages, schema=qa._SCHEMA):
-            value = worker.complete(messages, schema)
+        def complete(messages, schema=None):
+            value = worker.complete(messages, qa.selection_schema(messages) if schema is None else schema)
             for field, count in (qa.token_counts(worker.last_usage) or {}).items():
                 usage[field] = usage.get(field, 0) + count
             return value
@@ -158,7 +158,7 @@ def mount_qa(app, db, worker, model_slot, search, retries):
                                        provider=body.provider if prepared else "offline",
                                        usage=usage or None)
                 yield _event("done", **result)
-            except deepseek.CloudError as exc:
+            except (deepseek.CloudError, qa.OutputLimit) as exc:
                 yield _event("error", text=str(exc))
             except sessions.SessionConflict:
                 yield _event("error", text="会话或索引已变化，请重新载入。")

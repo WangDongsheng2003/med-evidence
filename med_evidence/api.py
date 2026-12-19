@@ -138,6 +138,8 @@ def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=
                 return qa.ask(db, generate=worker, search=search, **body.model_dump())
             except TimeoutError as exc:
                 raise HTTPException(504, "模型推理超时") from exc
+            except qa.OutputLimit as exc:
+                raise HTTPException(503, str(exc)) from exc
             except (qa.ModelUnavailable, qa.GenerationError, ConnectionError) as exc:
                 raise HTTPException(503, "请检查本地模型和运行环境") from exc
 

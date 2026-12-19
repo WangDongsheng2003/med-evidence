@@ -1,3 +1,4 @@
+from copy import deepcopy
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -26,11 +27,12 @@ class ExperimentTests(unittest.TestCase):
         class Model:
             def __call__(self, messages):
                 self.last_usage = dict(prompt_tokens=10, completion_tokens=1)
-                raise qa.GenerationError()
+                raise qa.OutputLimit()
 
         report = experiment.compare(db, dataset, {"BM25": search, "RRF": search}, Model(), 3)
         self.assertEqual(len(calls), 4)
         self.assertEqual(report["local"]["BM25"]["errors"], 1)
+        self.assertEqual(report["cases"][0]["scores"]["BM25"]["reason"], "output_limit")
         self.assertEqual(report["local"]["RRF"]["correct_refusals"], 1)
         self.assertEqual(report["local"]["BM25"]["total_tokens"], 11)
         self.assertEqual(report["local"]["BM25"]["skipped_model"], 1)
@@ -41,3 +43,21 @@ class ExperimentTests(unittest.TestCase):
         path = root / "report.json"
         path.write_text(json.dumps(report))
         self.assertEqual(evaluation.load_report(db, path)["cases"], report["cases"])
+
+    def test_baseline_matches_labels_groups_and_ranked_pages(self):
+        score = dict(outcome="error", usage={"completion_tokens": 128}, evidence_ids=["unused"])
+        case = dict(group="holdout", query="q", relevant=["p"], phrases=["word"],
+                    ranked={"BM25": ["p"]}, scores={"BM25": score})
+        report = dict(version=1, k=3, documents={}, settings={}, cases=[case])
+        old = deepcopy(report)
+        result = experiment.with_baseline(report, old)
+        self.assertNotIn("baseline", case)
+        self.assertEqual(result["cases"][0]["baseline"]["BM25"],
+                         dict(outcome="error", completion_tokens=128))
+        for field in ("query", "relevant", "phrases", "group", "ranked"):
+            changed = deepcopy(old)
+            changed["cases"][0][field] = None
+            with self.assertRaisesRegex(ValueError, "第 1 题"):
+                experiment.with_baseline(report, changed)
+        with self.assertRaises(ValueError):
+            experiment.with_baseline(report, dict(old, k=2))

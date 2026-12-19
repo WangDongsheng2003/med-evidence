@@ -76,6 +76,7 @@ _FAILURES = {
     "model_connection": "模型连接中断，请检查推理进程。",
     "model_unavailable": "模型加载失败，请检查 --llm 路径和本地问答依赖。",
     "generation_error": "模型未完成生成，请检查模型和上下文长度。",
+    "output_limit": str(qa.OutputLimit()),
 }
 
 
@@ -150,6 +151,8 @@ def run(path: Path, question: str, complete, *, search=search_index, k=3, contex
                 reason = "model_connection"
             elif isinstance(exc, qa.ModelUnavailable):
                 reason = "model_unavailable"
+            elif isinstance(exc, qa.OutputLimit):
+                reason = "output_limit"
             else:
                 reason = "generation_error"
             transient = isinstance(exc, (TimeoutError, ConnectionError))

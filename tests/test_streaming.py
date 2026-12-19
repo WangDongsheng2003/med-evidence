@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from med_evidence import library
+from med_evidence import library, qa
 
 try:
     import httpx
@@ -51,6 +51,14 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
 
     async def stream(self, **changes):
         return await self.client.post("/qa/stream", json=dict(self.body, **changes), headers=self.headers)
+
+    async def test_local_single_turn_constrains_ids_and_discards_truncation(self):
+        with patch("med_evidence.api.TimedChat.complete", side_effect=qa.OutputLimit) as complete:
+            events = frames(await self.stream(provider="local", session=None, k=1))
+        self.assertEqual(events[-1], ("error", {"text": str(qa.OutputLimit())}))
+        messages, schema = complete.call_args.args
+        self.assertEqual(schema, qa.selection_schema(messages))
+        self.assertEqual(schema["properties"]["sources"]["items"]["enum"], [1])
 
     async def test_preview_and_replay(self):
         info = await self.preview()

@@ -82,6 +82,8 @@ def compare(db_path, dataset, methods, model, k):
             start = time.perf_counter()
             try:
                 answer = qa._decide(q, hits, n, generate, ["strict"])["strict"]
+            except qa.OutputLimit:
+                answer = dict(status="failed", reason="output_limit", citations=[])
             except qa.GenerationError:
                 answer = dict(status="failed", reason="generation_error", citations=[])
             elapsed = round(retrieval_ms + 1000 * (time.perf_counter() - start), 2)
@@ -100,16 +102,41 @@ def compare(db_path, dataset, methods, model, k):
                 cases=records, retrieval=retrieval, local=local)
 
 
+def with_baseline(data, previous):
+    """Pair scores only after inference, checking the actual labels and ranked pages."""
+    metadata = ("version", "documents", "settings", "k")
+    if (any(data[key] != previous[key] for key in metadata)
+            or len(data["cases"]) != len(previous["cases"])):
+        raise ValueError("基线报告的文献、配置或题数不匹配")
+    cases = []
+    fields = ("outcome", "reason", "full_coverage", "exact_pages", "all_phrases")
+    for i, (row, old) in enumerate(zip(data["cases"], previous["cases"]), 1):
+        if (any(row[key] != old[key] for key in ("query", "relevant", "phrases", "ranked"))
+                or row.get("group") != old.get("group")
+                or row["scores"].keys() != old["scores"].keys()):
+            raise ValueError(f"第 {i} 题的题目、分组、标注或检索结果不匹配")
+        baseline = {}
+        for name, score in old["scores"].items():
+            baseline[name] = {key: score[key] for key in fields if key in score}
+            baseline[name]["completion_tokens"] = (score.get("usage") or {}).get("completion_tokens")
+        cases.append(dict(row, baseline=baseline))
+    return dict(data, cases=cases)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", type=Path)
     parser.add_argument("--db", type=Path, required=True)
     parser.add_argument("--models", type=Path, default=Path("local"))
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--baseline", type=Path, help="用相同题目与候选页的历史报告对照")
     args = parser.parse_args()
     if args.out.exists():
         parser.error("报告已存在，请选择新的输出文件")
+    previous = json.loads(args.baseline.read_text(encoding="utf-8-sig")) if args.baseline else None
     data = run(args.db, args.dataset, args.models)
+    if previous is not None:
+        data = with_baseline(data, previous)
     with args.out.open("x", encoding="utf-8") as output:
         json.dump(data, output, ensure_ascii=False, indent=2)
 

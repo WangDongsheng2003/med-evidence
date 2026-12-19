@@ -56,6 +56,22 @@ class QuestionTests(unittest.TestCase):
         self.assertEqual((result["retrieved"], result["included"], result["evidence_chars"]),
                          (2, 1, limit))
         self.assertEqual(result["evidence"], [dict(short, id=1)])
+        schema = qa.selection_schema(result["messages"])
+        self.assertEqual(schema["properties"]["sources"],
+                         {"type": "array", "items": {"enum": [1]}, "maxItems": 1})
+
+    def test_selection_bound_uses_actual_ids_and_allows_abstention(self):
+        evidence = [dict(id=i, text='{"id":99}') for i in range(1, 21)]
+        messages = qa._messages(QUESTION, evidence)
+        chat = qa.LocalChat(self.root)
+        with patch.object(chat, "complete") as complete:
+            chat(messages)
+        schema = complete.call_args.args[1]["properties"]["sources"]
+        self.assertEqual(schema["items"]["enum"], list(range(1, 21)))
+        self.assertEqual(schema["maxItems"], 20)
+        self.assertEqual(schema.get("minItems", 0), 0)
+        self.assertEqual(qa._validate('{"sources":[99]}', evidence, QUESTION)["reason"],
+                         "invalid_citation")
 
     def test_no_context_never_loads_model(self):
         generate = Mock(side_effect=AssertionError)
@@ -126,7 +142,7 @@ class QuestionTests(unittest.TestCase):
                 "choices": [{"finish_reason": "stop", "message": {"content": "{}"}}]}
             self.assertEqual(chat([]), "{}")
             model.create_chat_completion.return_value = {"choices": [{"finish_reason": "length"}]}
-            with self.assertRaises(RuntimeError):
+            with self.assertRaises(qa.OutputLimit):
                 chat([])
             load.assert_called_once()
 

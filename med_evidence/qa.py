@@ -19,14 +19,16 @@ _ALIASES = {
     "蒙版": "掩膜", "掩码": "掩膜", "mask": "掩膜",
     "原片": "图像", "影像": "图像", "长宽": "尺寸", "宽高": "尺寸",
 }
-_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "sources": {"type": "array", "items": {"type": "integer"}},
-    },
-    "required": ["sources"],
-    "additionalProperties": False,
-}
+
+
+def selection_schema(messages):
+    """Constrain decoding to the evidence that fit in this request's budget."""
+    evidence = json.loads(messages[-1]["content"])["evidence"] if messages else []
+    ids = [item["id"] for item in evidence]
+    sources = ({"type": "array", "items": {"enum": ids}, "maxItems": len(ids)}
+               if ids else {"enum": [[]]})
+    return {"type": "object", "properties": {"sources": sources},
+            "required": ["sources"], "additionalProperties": False}
 
 
 class ModelUnavailable(ValueError):
@@ -35,6 +37,13 @@ class ModelUnavailable(ValueError):
 
 class GenerationError(RuntimeError):
     """Inference failed or returned a truncated completion."""
+
+
+class OutputLimit(GenerationError):
+    """The response reached its token limit. Never use a partial selection."""
+
+    def __init__(self):
+        super().__init__("模型输出达到长度上限，已丢弃不完整的结果。")
 
 
 class LocalChat:
@@ -66,7 +75,7 @@ class LocalChat:
             raise ModelUnavailable("无法加载本地 GGUF 指令模型，请检查文件与运行环境") from exc
 
     def __call__(self, messages):
-        return self.complete(messages, _SCHEMA)
+        return self.complete(messages, selection_schema(messages))
 
     def complete(self, messages, schema):
         self.last_usage = None
@@ -79,10 +88,12 @@ class LocalChat:
             )
             self.last_usage = token_counts(response.get("usage"))
             choice = response["choices"][0]
+            if choice["finish_reason"] == "length":
+                raise OutputLimit
             if choice["finish_reason"] != "stop":
                 raise RuntimeError("模型输出不完整")
             return choice["message"]["content"]
-        except (TimeoutError, ConnectionError):
+        except (TimeoutError, ConnectionError, OutputLimit):
             raise
         except Exception as exc:
             raise GenerationError("生成失败或输出未完成，请检查模型并尝试减小 --context-chars") from exc

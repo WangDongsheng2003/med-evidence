@@ -21,6 +21,8 @@ def _serve(channel, path):
                 channel.send(("timeout", None))
             except ConnectionError:
                 channel.send(("connection", None))
+            except qa.OutputLimit:
+                channel.send(("output_limit", None, model.last_usage))
             except qa.GenerationError:
                 channel.send(("generation", None))
             else:
@@ -67,7 +69,7 @@ class TimedChat:
         self.process = None
 
     def __call__(self, messages):
-        return self.complete(messages, qa._SCHEMA)
+        return self.complete(messages, qa.selection_schema(messages))
 
     def complete(self, messages, schema):
         self.last_usage = None
@@ -92,6 +94,9 @@ class TimedChat:
             raise ConnectionError
         if status == "unavailable":
             raise qa.ModelUnavailable
+        if status == "output_limit":
+            self.last_usage = stats[0]
+            raise qa.OutputLimit
         if status != "ok":
             raise qa.GenerationError
         self.last_usage = stats[0] if stats else None

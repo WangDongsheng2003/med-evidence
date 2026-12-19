@@ -1,10 +1,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { counts, refusalReason, scoreAnswer, verdict } from '../src/scoring.js'
+import { baselineChange, counts, refusalReason, scoreAnswer, verdict } from '../src/scoring.js'
 
 const docs = { manual: 'hash' }
 const row = { relevant: ['manual#2'], phrases: ['required text'] }
 const citation = { sha256: 'hash', page: 2, text: 'required\ntext' }
+
+test('an error can disappear and still result in a new false answer', () => {
+  const pair = (before, after) => ({
+    baseline: {BM25: {outcome: before}}, scores: {BM25: {outcome: after}},
+  })
+  assert.ok(refusalReason('output_limit'))
+  assert.deepEqual(baselineChange([
+    pair('error', 'false_answer'), pair('error', 'error'), pair('false_answer', 'false_answer'),
+  ], 'BM25'), {errors: 2, resolved: 1, newWrong: 1})
+})
 
 test('score page and phrase coverage separately', () => {
   const score = (...citations) => verdict(scoreAnswer(row, { status: 'answered', citations }, docs))

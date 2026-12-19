@@ -37,9 +37,22 @@ export function refusalReason(reason) {
     insufficient_evidence: '模型没有选出足够的依据。',
     no_hits: '在当前范围内没有检索到相关片段。',
     generation_error: '模型生成失败或输出未完成，未计作拒答。',
+    output_limit: '模型输出达到长度上限，未使用不完整的结果。',
+    invalid_response: '模型返回的格式无效。',
+    invalid_citation: '模型返回了无效的证据编号。',
     partial_evidence: '只找到部分问题的依据，建议拆开提问。',
     weak_follow_up: '引文无法同时支持上文条件和追问。',
   })[reason]
+}
+
+export function baselineChange(rows, method) {
+  const previous = rows.filter(row => row.baseline?.[method]?.outcome === 'error')
+  return {
+    errors: previous.length,
+    resolved: previous.filter(row => row.scores[method].outcome !== 'error').length,
+    newWrong: rows.filter(row => row.baseline?.[method] &&
+      row.baseline[method].outcome !== 'false_answer' && row.scores[method].outcome === 'false_answer').length,
+  }
 }
 
 export function counts(rows, method) {

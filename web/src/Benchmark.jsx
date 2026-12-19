@@ -3,7 +3,7 @@ import { ChevronRight, Download, Search, ListChecks, X } from 'lucide-react'
 import { Consent } from './Knowledge'
 import { Answer, Busy, Notice } from './shared'
 import { request, streamQA } from './client'
-import { counts, refusalReason, scoreAnswer, verdict } from './scoring'
+import { baselineChange, counts, refusalReason, scoreAnswer, verdict } from './scoring'
 import './benchmark.css'
 
 const pct = n => n == null ? '—' : (n * 100).toFixed(1).replace(/\.0$/, '') + '%'
@@ -37,16 +37,19 @@ function Tables({ data, positives }) {
 
 const groups = { regression: '回归题', development: '调试题', holdout: '独立验证题' }
 
-function Refusals({ rows }) {
+function Refusals({ rows, compare }) {
   return <div className="evalRefusals">
     {['BM25', 'RRF'].map(name => {
       const m = counts(rows, name)
+      const changes = compare && baselineChange(rows, name)
       return <div key={name}>
         <b>{name}</b>
         <span>正确拒答 <b>{m.negatives ? m.rejected + '/' + m.negatives : '—'}</b></span>
         <span className={m.wrong ? 'warn' : ''}>误答 {m.wrong}</span>
         <span className={m.missed ? 'warn' : ''}>误拒 {m.positives ? m.missed + '/' + m.positives : '—'}</span>
-        <span>异常 {m.errors}</span>
+        <span>异常 {compare && `基线 ${changes.errors} → `}{m.errors}</span>
+        {compare && <span>已消除异常 {changes.resolved}</span>}
+        {compare && <span className={changes.newWrong ? 'warn' : ''}>新增误答 {changes.newWrong}</span>}
         {rows.some(row => row.scores[name].model_called !== undefined) && <span>未调用模型 {m.skipped}</span>}
       </div>
     })}
@@ -67,6 +70,8 @@ function Details({ row, open, cloud }) {
       </div>
       {Object.entries(row.scores).map(([name, item]) =>
         <div key={name}><strong>{name} · {seconds(item.ms)}</strong>
+          {row.baseline && <p>基线 {verdict(row.baseline[name])} → 本次 {verdict(item)}<br />
+            输出 token　{row.baseline[name].completion_tokens ?? '—'} → {item.usage?.completion_tokens ?? '—'}</p>}
           <p>{item.cited.join('、') || refusalReason(item.reason) || item.reason || '无引用'}</p>
           {item.model_called === false && <p>本地预检已拒答，未调用模型。</p>}
           {item.missing_phrases?.length > 0 && <p className="warn">缺少　{item.missing_phrases.join(' · ')}</p>}
@@ -100,9 +105,13 @@ export default function Benchmark({ open }) {
   if (!data) return error ? <Notice text={error} /> : <Busy text="正在载入评测报告" />
   const positives = data.cases.filter(row => row.relevant.length).length
   const completed = Object.keys(cloud).length
+  const compare = data.cases.every(row => row.baseline)
   const subset = data.cases.filter(row => group === 'all' || row.group === group)
   const visible = subset.filter(row => {
     if (filter === 'out') return !row.relevant.length
+    if (filter === 'previous') return Object.values(row.baseline).some(item => item.outcome === 'error')
+    if (filter === 'newWrong') return Object.keys(row.scores).some(name =>
+      row.baseline[name].outcome !== 'false_answer' && row.scores[name].outcome === 'false_answer')
     if (filter === 'in') return row.relevant.length
     if (filter === 'diff') return verdict(row.scores.BM25) !== verdict(row.scores.RRF)
     if (filter === 'review') return Object.values(row.scores).some(item =>
@@ -170,9 +179,12 @@ export default function Benchmark({ open }) {
           <option value="all">全部题目</option><option value="in">有依据题</option>
           <option value="out">库外题</option><option value="diff">两种本地结果不同</option>
           <option value="review">误答、误拒与异常</option>
+          {compare && <option value="previous">基线异常题</option>}
+          {compare && <option value="newWrong">新增误答题</option>}
         </select>
       </div>
-      <Refusals rows={visible} />
+      <Refusals rows={visible} compare={compare} />
+      {!visible.length && <p className="small">当前筛选条件下没有题目。</p>}
       <p className="small">以上拒答统计随筛选更新。展开查看原文。DeepSeek 先在本机核对候选，依据不足时直接拒答，其余逐题确认后发送。刷新前请导出对照结果。</p>
       <div className="evalLine evalHead"><span>问题</span><span>BM25</span><span>RRF</span><span>DeepSeek</span><span>操作</span></div>
       {data.cases.map((row, i) => {

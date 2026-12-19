@@ -74,6 +74,7 @@ class GuardrailTests(unittest.TestCase):
 
     def test_permanent_model_failures_and_invalid_calls_never_retry(self):
         cases = [(qa.ModelUnavailable(), "model_unavailable"), (qa.GenerationError(), "generation_error"),
+                 (qa.OutputLimit(), "output_limit"),
                  ("not-json", "invalid_call"), ('{"tool":"write","sources":[1]}', "invalid_call"),
                  ('{"tool":"read","sources":[2]}', "invalid_source")]
         for outcome, reason in cases:
@@ -160,6 +161,18 @@ class GuardrailTests(unittest.TestCase):
 
 
 class ProcessTests(unittest.TestCase):
+    def test_output_limit_survives_worker_boundary(self):
+        chat = timed_chat.TimedChat(None, 10)
+        chat.process = Mock()
+        chat.channel = Mock()
+        usage = dict(prompt_tokens=7, completion_tokens=128)
+        chat.channel.recv.return_value = ("output_limit", None, usage)
+        messages = qa._messages(QUESTION, [dict(id=1, text=QUESTION)])
+        with self.assertRaises(qa.OutputLimit):
+            chat(messages)
+        chat.channel.send.assert_called_once_with((messages, qa.selection_schema(messages)))
+        self.assertEqual(chat.last_usage, usage)
+
     def test_timeout_reaps_worker_and_next_request_starts_clean(self):
         before = {child.pid for child in multiprocessing.active_children()}
         chat = timed_chat.TimedChat(None, 0.1)
