@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { request, historyTurn } from './client'
 import { Answer, Busy, Notice } from './shared'
+import { ScopeFields } from './Documents'
 
 const questions = ['像素间距缺失时保留什么？', '如何换算平方毫米面积？', '掩膜尺寸不一致时怎么办？']
 
@@ -26,24 +27,33 @@ function Examples({ select }) {
   )
 }
 
-export function Library({ open }) {
+export function Library({ open, managed, catalog, scope, setScope, catalogError }) {
   const [question, setQuestion] = useState('')
   const [k, setK] = useState(3)
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState()
   const [error, setError] = useState('')
+  const active = useRef(0)
+  useEffect(() => {
+    active.current++
+    setResult(null)
+    setError('')
+    setBusy(false)
+  }, [scope])
   async function run(text) {
     if (!text.trim() || busy) return
+    const id = ++active.current
     setQuestion(text)
     setBusy(true)
     setError('')
     setResult(null)
     try {
-      setResult(await request('/search', { question: text, k }))
+      const data = await request('/search', { question: text, k, ...(managed ? scope : {}) })
+      if (id === active.current) setResult(data)
     } catch (e) {
-      setError(e.message)
+      if (id === active.current) setError(e.message)
     } finally {
-      setBusy(false)
+      if (id === active.current) setBusy(false)
     }
   }
   return (
@@ -51,10 +61,12 @@ export function Library({ open }) {
       <div className="intro">
         <div>
           <h1>知识检索</h1>
-          <p>检索本地手册，核对命中片段的出处、页码与原文。</p>
+          <p>检索本地文献，核对命中片段的出处、页码与原文。</p>
         </div>
       </div>
       <section className="card pad">
+        {managed && <ScopeFields docs={catalog?.documents || []} scope={scope} onChange={setScope} />}
+        <Notice text={catalogError} />
         <form
           className="searchBar"
           onSubmit={(e) => {
@@ -81,7 +93,7 @@ export function Library({ open }) {
             检索
           </button>
         </form>
-        <Examples select={run} />
+        {!managed && <Examples select={run} />}
       </section>
       <Notice text={error} />
       <section className="card pad">
@@ -117,7 +129,7 @@ export function Library({ open }) {
         ) : (
           <div className="empty">
             <LibraryBig />
-            {result ? '未找到相关片段，请尝试其他关键词。' : '选择上方示例问题，或输入自己的检索词。'}
+            {result ? '未找到相关片段，请尝试其他关键词。' : managed ? '选择检索范围，输入关键词或问题。' : '选择上方示例问题，或输入自己的检索词。'}
           </div>
         )}
       </section>
@@ -125,7 +137,7 @@ export function Library({ open }) {
   )
 }
 
-export function Chat({ open }) {
+export function Chat({ open, managed }) {
   const [mode, setMode] = useState('agent')
   const [session, setSession] = useState('workbench')
   const [name, setName] = useState(session)
@@ -211,7 +223,7 @@ export function Chat({ open }) {
       <div className="intro">
         <div>
           <h1>智能问答</h1>
-          <p>基于本地手册提问，查看回答引用和工具调用过程。</p>
+          <p>{managed ? '基于全部本地文献提问。请核对每条引用是否支持回答。' : '基于本地手册提问，查看回答引用和工具调用过程。'}</p>
         </div>
         <div className="segmented">
           {[
@@ -272,7 +284,7 @@ export function Chat({ open }) {
               {multi
                 ? '多轮问答支持接着上一轮追问，历史保存在本机。'
                 : '每个问题独立检索，不写入会话历史。'}
-              <Examples select={setPrompt} />
+              {managed ? <p className="small">问答检索全部文献。回答可能引用无关内容，请核对原文。</p> : <Examples select={setPrompt} />}
             </div>
           )}
           {items.map((item, i) => (

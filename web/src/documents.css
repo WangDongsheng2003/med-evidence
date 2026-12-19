@@ -1,0 +1,92 @@
+.top.managed {gap:clamp(16px,4vw,62px)}
+.managed nav {gap:clamp(14px,2vw,33px)}
+.docLayout {display:grid; grid-template-columns:minmax(0,1.65fr) minmax(350px,1fr); align-items:start;gap:22px}
+.docTools,.docItem,.docSuccess,.docButtons,.docPager,.docScope,.docTabs {display:flex;align-items:center;gap:12px}
+.docTools {padding:18px}
+.docTools label {position:relative;flex:1;min-width:0}
+.docTools label svg {position:absolute;top:12px;left:13px;color:var(--muted)}
+.docTools input {width:100%;height:41px;padding-left:40px}
+.docTools select {max-width:35%;height:41px}
+.docTools button {padding:0;width:41px}
+.docItem {padding:20px 18px;text-align:left;border-top:1px solid var(--line);width:100%;gap:14px}
+.docItem:hover {background:#f7fafb}
+.docItem[aria-pressed=true] {background:#ebf8f6;box-shadow:inset 3px 0 var(--teal)}
+.docIcon {width:38px;height:44px;display:grid;place-items:center;color:var(--teal);background:#e2f3f1;border-radius:9px;flex-shrink:0}
+.docItem[aria-pressed=true] .docIcon {background:white}
+.docIcon svg {width:23px;height:23px}
+.docText {flex:1;min-width:0;line-height:1.55;overflow-wrap:anywhere}
+.docText strong {display:block;margin-bottom:5px;font-size:15px;font-weight:600}
+.docText span {color:#586e7b;font-size:12.5px}
+.docState {font-size:12px;color:#076d62;display:flex;align-items:center;gap:5px}
+.docState:before {content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.docState.partial {color:#97551a}
+.docBody {padding:20px 23px;overflow-wrap:anywhere}
+.docBody h3 {font-size:17px;line-height:1.5;margin:0 0 6px;text-wrap:balance}
+.docText strong {text-wrap:pretty}
+.docBody p {line-height:1.6}
+.docTabs {gap:23px;border-bottom:1px solid var(--line);margin:14px 0 17px}
+.docTabs button {padding:10px 0;color:var(--muted);border-bottom:2px solid transparent}
+.docTabs [aria-pressed=true] {font-weight:600;border-color:var(--teal);color:var(--teal)}
+.docBody dl {margin:0;line-height:1.6}
+.docBody dl div {display:flex;gap:8px;margin:10px 0}
+.docBody dt {flex:0 0 72px;color:var(--muted)}
+.docBody dd {margin:0;min-width:0}
+.docNote {margin-top:12px;padding:10px 13px;font-size:13px;border-radius:8px;background:#fff7e7;color:#81501c}
+.docBody details {margin-top:16px;font-size:12px;color:#536978}
+.docBody summary {cursor:pointer;margin-bottom:7px}
+.docSearch {width:100%;margin-top:20px}
+.docBottom {padding-top:18px;color:var(--muted);font-size:13px}
+.docBottom svg {width:15px;height:15px}
+.docBottom button:hover {text-decoration:underline}
+.docBottom .remove {color:#ad3b3b}
+.docPager {font-size:13px;color:var(--muted);gap:6px}
+.docPager button {padding:5px}
+.chunkScroll {max-height:340px;overflow:auto;margin-top:10px}
+.chunkScroll article {border-top:1px solid var(--line);padding:14px 10px 13px 0}
+.chunkScroll strong {font-size:13px;color:var(--teal);margin-right:10px}
+.chunkScroll small {font-size:12px;color:var(--muted)}
+.chunkScroll p {margin-top:8px;white-space:pre-wrap;font-size:13px}
+.docSuccess {color:#086961;background:#dcf3ee;padding:12px 15px;margin-bottom:16px;border-radius:10px}
+.docSuccess button {margin-left:auto}
+.docGrid {display:grid;grid-template-columns:1fr 1fr;gap:13px;margin:18px 0 10px}
+.docGrid .wide {grid-column:1/-1}
+.docGrid label,.docScope label {display:grid;gap:6px;font-size:13px;min-width:0}
+.docGrid input,.docScope select {min-width:0;width:100%;font-size:14px}
+.docForm small {font-size:12px;color:var(--muted)}
+.docButtons {justify-content:flex-end;margin-top:20px}
+.docButtons .primary.danger {background:#b33c39}
+.docTarget {font-weight:600;overflow-wrap:anywhere}
+.pickPDF {display:flex;align-items:center;justify-content:center;gap:8px;border:1px dashed #60aaa3;color:#087771;position:relative;margin:18px 0 9px;background:#eef9f7;border-radius:10px;padding:18px;overflow-wrap:anywhere}
+.pickPDF input {opacity:0;position:absolute;inset:0;width:100%;cursor:pointer}
+.pickPDF:focus-within {outline:2px solid var(--teal)}
+.docScope {margin-bottom:16px}
+.docScope label:first-child {width:30%}
+.docScope label:last-child {flex:1}
+@media (max-width:1100px) {
+  .top.managed {gap:18px}
+  .managed nav {gap:15px}
+  .managed nav a {font-size:14px}
+  .managed .status {display:none}
+}
+@media (max-width:920px) {
+  .docLayout {grid-template-columns:minmax(0,1fr)}
+  .docList {max-height:420px;overflow:auto}
+  .docTools {position:sticky;top:0;background:white;z-index:1}
+  .managed nav a svg {display:none}
+  .managed nav {gap:6px}
+}
+@media (max-width:560px) {
+  .docTools {display:grid;grid-template-columns:1fr 41px;gap:8px;padding:12px}
+  .docTools label {grid-column:1/-1}
+  .docTools select {max-width:100%;width:100%}
+  .docItem {padding:14px 12px;gap:8px}
+  .docText strong {font-size:14px}
+  .docIcon {display:none}
+  .docBody {padding:16px}
+  .docScope {display:grid;grid-template-columns:minmax(0,1fr)}
+  .docScope label:first-child {width:100%}
+  .managed nav {justify-content:space-between}
+  .managed nav a {font-size:13px}
+  .docDetail>.row {padding:0 16px}
+  .docGrid {grid-template-columns:minmax(0,1fr)}
+}

@@ -1,10 +1,14 @@
-export async function request(path, body) {
+export async function request(path, body, method) {
   const options =
     body instanceof FormData
       ? { method: 'POST', body }
       : body
         ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
         : {}
+  if (method) {
+    options.method = method
+    options.headers = { ...options.headers, 'X-Med-Evidence': 'local' }
+  }
   const response = await fetch(path, options).catch(() => {
     throw new Error('无法连接本地服务，请检查服务是否正在运行。')
   })

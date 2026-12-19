@@ -32,18 +32,19 @@ def validate_query(query: str, k: int):
         raise ValueError("请输入 1 至 400 个字符的查询")
 
 
-def search_index(db: sqlite3.Connection, query: str, k: int, *, bilingual=True) -> list[Match]:
+def search_index(db: sqlite3.Connection, query: str, k: int, *, bilingual=True, scope=None) -> list[Match]:
     validate_query(query, k)
     tokens = dict.fromkeys(terms(query, bilingual=bilingual))
     if not tokens:
         return []
     # Only quoted alphanumeric or Han tokens reach MATCH, never raw query syntax.
     expression = " OR ".join(f'"{word}"' for word in tokens)
-    result = db.execute(
-        """SELECT ref, -bm25(passages) AS score FROM passages
-           WHERE passages MATCH ? ORDER BY score DESC, rowid ASC LIMIT ?""",
-        (expression, k),
-    )
+    sql = "SELECT ref, -bm25(passages) AS score FROM passages WHERE passages MATCH ?"
+    params = [expression]
+    if scope is not None:
+        sql += " AND rowid IN (SELECT id FROM chunks WHERE hash IN (SELECT value FROM json_each(?)))"
+        params.append(scope)
+    result = db.execute(sql + " ORDER BY score DESC, rowid ASC LIMIT ?", [*params, k])
     return [Match(*row) for row in result]
 
 

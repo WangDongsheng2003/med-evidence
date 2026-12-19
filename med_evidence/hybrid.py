@@ -65,11 +65,12 @@ class HybridSearch:
             raise ValueError("每路候选数不能小于最终返回数量 k")
         return self.candidates
 
-    def __call__(self, db, query, k):
+    def __call__(self, db, query, k, *, scope=None):
         validate_query(query, k)
         depth = self.depth(k)
-        lexical = search_index(db, query, depth)
-        vectors = self.vector_search(db, query, depth)
+        options = {} if scope is None else {"scope": scope}
+        lexical = search_index(db, query, depth, **options)
+        vectors = self.vector_search(db, query, depth, **options)
         ranked = fuse(lexical, vectors)
         if self.reranker is not None:
             ranked = rerank(db, query, ranked, self.reranker)

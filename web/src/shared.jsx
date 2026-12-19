@@ -12,7 +12,7 @@ export function Modal({ title, close, children }) {
   return (
     <dialog
       ref={ref}
-      onCancel={close}
+      onCancel={(event) => { event.preventDefault(); close() }}
       onClick={(e) => {
         if (e.target === ref.current) close()
       }}

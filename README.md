@@ -412,6 +412,24 @@ python -m med_evidence serve --db local/workbench.sqlite3
 
 运行 `npm.cmd --prefix web test` 检查输入、引用和错误处理。端到端测试需要本机 Chrome、已配置的指令模型和上述示例服务。运行 `npm.cmd --prefix web run test:browser`，会新建一个测试会话，请使用独立的练习索引。可用环境变量 `WORKBENCH_URL` 指定本机地址，或设置 `BROWSER_CHANNEL=msedge` 使用 Edge。
 
+## 本机文献管理
+
+使用有写入权限的独立资料目录。先按上文安装 API 依赖并构建 React 工作台，然后在仓库根目录启动。
+
+```powershell
+New-Item -ItemType Directory -Force local/papers
+python -m med_evidence sync local/papers --db local/papers.sqlite3 --reading-order native --chunk-size 400 --overlap 60
+python -m med_evidence serve --db local/papers.sqlite3 --manage-dir local/papers --port 8024
+```
+
+打开 [文献管理](http://127.0.0.1:8024/#documents)。不传 `--manage-dir` 时不会注册管理接口。目录必须与索引绑定的目录完全一致。默认 Docker 演示不启用管理。仅在本机单用户环境使用，勿转发端口或导入不可信文件。
+
+- **入库与归档**　上传顶层文字版 PDF，单份不超过 24 MiB 和 500 页，重复内容会被拒绝。替换沿用原文件名和元数据。删除和替换会把旧文件移至资料目录的 `.versions/<随机编号>/`，从当前索引移除旧版本。请保留独立备份，归档文件需要手动管理。恢复时从归档目录重新上传。资料盘需要支持硬链接。
+- **资料信息**　上传或编辑时输入知识库、标题、类型、机构、年份、语言、DOI 和备注。知识库是同一索引内的分组，不能作为访问控制。可通过 `--catalog-seed` 传入 JSON 数组，按 `sha256` 匹配并初始化尚未登记的文献。示例字段有 `title`、`collection`、`kind`。元数据保存在当前索引中，重建索引前请另存重要信息。
+- **检索范围**　“知识检索”按知识库或文件摘要限定候选。词法与向量两路均在取前 k 条之前筛选。单轮问答和多轮 Agent 仍检索全部文献。片段按 PDF 物理页码和提取文本偏移排列。
+- **索引更新**　默认维护全文索引。需要向量时先按向量检索章节执行 `embed`，再给 `serve` 添加 `--model-dir local/encoder --hybrid`。若希望保留 BM25 检索并同步更新向量，可改用 `--update-encoder local/encoder`。上传和替换仅为缺少当前模型向量的片段编码。模型失败会回滚本次变更。
+- **操作边界**　通过页面上传后立即生效。手动修改目录后须停止服务并重新同步。避免边写入边运行外部同步。仅接收同源浏览器操作，管理写请求需包含 `X-Med-Evidence: local` 请求头。
+
 ## 本地 FastAPI 服务
 
 在仓库根目录用单独的示例索引启动服务。默认仅监听本机回环地址，按 Ctrl+C 停止。

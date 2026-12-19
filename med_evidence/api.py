@@ -25,6 +25,11 @@ class SearchRequest(BaseModel):
     k: int = Field(default=3, ge=1, le=20)
 
 
+class FilteredSearch(SearchRequest):
+    collection: str = Field(default="", max_length=64)
+    source: str = Field(default="", pattern="^([a-f0-9]{64})?$")
+
+
 class AskRequest(SearchRequest):
     policy: Literal["strict", "relaxed", "aliases"] = "strict"
     context_chars: int = Field(default=1600, ge=1, le=4096)
@@ -59,7 +64,7 @@ def _result(data):
     return data
 
 
-def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=1):
+def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=1, catalog=None):
     worker = TimedChat(llm, timeout)
     generation = Lock()
     decoding = Lock()
@@ -105,11 +110,17 @@ def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=
 
     @app.get("/health", summary="检查服务和本地文件状态")
     def health():
-        return dict(status="ok", index_present=db.is_file(), model_present=llm.is_file())
+        status = dict(status="ok", index_present=db.is_file(), model_present=llm.is_file())
+        if catalog is not None:
+            status["managed"] = True
+        return status
 
     @app.post("/search", summary="检索手册片段")
-    def find(body: SearchRequest):
-        return library.query(db, body.question, body.k, search=search)
+    def find(body: FilteredSearch):
+        if (body.collection or body.source) and catalog is None:
+            raise HTTPException(422, "此服务未启用文献管理")
+        from .catalog import restrict
+        return library.query(db, body.question, body.k, search=restrict(search, body.collection, body.source))
 
     @app.get("/evidence/{evidence_id}", summary="按证据编号回读原文")
     def evidence(evidence_id: str):
@@ -176,6 +187,10 @@ def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=
             result = dict(status="failed", reason="index_unavailable", measurement=facts,
                           answer="无法回读手册，请检查本地索引。", citations=[])
         return _result(result)
+
+    if catalog is not None:
+        from .catalog import mount
+        mount(app, catalog)
 
     # Register last so the optional workbench never masks API routes.
     web = Path(__file__).with_name("_web")

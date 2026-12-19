@@ -1,16 +1,19 @@
 import { useState, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ScanLine, MessagesSquare, BookOpenText, CircleHelp, ShieldCheck } from 'lucide-react'
+import { ScanLine, MessagesSquare, BookOpenText, CircleHelp, ShieldCheck, Files } from 'lucide-react'
+import Documents from './Documents'
 import { Chat, Library } from './Knowledge'
 import Measure from './Measure'
 import { Modal, Evidence } from './shared'
 import { request } from './client'
 import './style.css'
+import './documents.css'
 
 const pages = [
   ['measure', '影像测量', ScanLine, Measure],
   ['chat', '智能问答', MessagesSquare, Chat],
   ['library', '知识检索', BookOpenText, Library],
+  ['documents', '文献管理', Files, Documents],
 ]
 function tab() {
   const key = location.hash.slice(1)
@@ -23,6 +26,34 @@ function App() {
   const [health, setHealth] = useState()
   const [id, setId] = useState('')
   const [help, setHelp] = useState(false)
+  const [catalog, setCatalog] = useState(null)
+  const [catalogError, setCatalogError] = useState('')
+  const [scope, setScope] = useState({ collection: '', source: '' })
+  const [revision, setRevision] = useState(0)
+  const managed = !!health?.managed
+  const enabled = pages.filter(([key]) => key !== 'documents' || managed)
+  async function refresh() {
+    try {
+      const data = await request('/documents')
+      setCatalog(data)
+      setScope((previous) => {
+        if (!previous.collection && !previous.source) return previous
+        const valid = data.documents.some((d) =>
+          (!previous.collection || d.collection === previous.collection) &&
+          (!previous.source || d.id === previous.source))
+        return valid ? previous : { collection: '', source: '' }
+      })
+      setCatalogError('')
+      setRevision((v) => v + 1)
+    } catch (err) {
+      setCatalogError(err.message)
+    }
+  }
+  useEffect(() => { if (managed) refresh() }, [managed])
+  function narrow(scope) {
+    setScope(scope)
+    location.hash = 'library'
+  }
 
   useEffect(() => {
     const update = () => {
@@ -49,7 +80,7 @@ function App() {
   return (
     <>
       <header>
-        <div className="wrap top">
+        <div className={'wrap top' + (managed ? ' managed' : '')}>
           <a className="brand" href="#measure">
             <svg viewBox="0 0 40 40" aria-hidden="true">
               <rect width="40" height="40" rx="12" fill="#087f79" />
@@ -68,7 +99,7 @@ function App() {
             MedEvidence
           </a>
           <nav>
-            {pages.map(([key, label, Icon]) => (
+            {enabled.map(([key, label, Icon]) => (
               <a href={'#' + key} key={key} aria-current={page === key ? 'page' : undefined}>
                 <Icon />
                 {label}
@@ -88,11 +119,14 @@ function App() {
         </div>
       </header>
       <main className="wrap">
-        {pages.map(
+        {page === 'documents' && !managed && <p className="pad">{health === undefined ? '正在连接…' : '当前服务未启用文献管理。'}</p>}
+        {enabled.map(
           ([key, , , Component]) =>
             visited.includes(key) && (
               <div key={key} hidden={page !== key}>
-                <Component open={setId} />
+                <Component open={setId} managed={managed} catalog={catalog} refresh={refresh}
+                  catalogError={catalogError} scope={scope} setScope={setScope} narrow={narrow}
+                  key={key === 'library' ? revision : key} />
               </div>
             ),
         )}
@@ -116,6 +150,7 @@ function App() {
             轮记录。点击引用编号即可核对原文。知识检索不需要生成模型。
           </p>
           <h3>本地环境</h3>
+          {managed && <p>在文献管理中导入可信的文字版 PDF。替换和删除的旧文件会移入资料目录的 .versions 文件夹。知识检索的筛选条件只作用于检索页。</p>}
           <p>
             索引文件 · {health?.index_present ? '已找到' : '未检测到'}　模型文件 ·{' '}
             {health?.model_present ? '已找到' : '未检测到'}

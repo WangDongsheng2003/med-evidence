@@ -22,6 +22,9 @@ def main():
     commands.add_parser("compare", help="对比英文基线与双语检索")
     serve = commands.add_parser("serve", help="启动本机 FastAPI 服务，浏览器访问 /docs")
     serve.add_argument("--port", type=int, default=8000, help="本地端口，默认 8000")
+    serve.add_argument("--manage-dir", type=Path, help="启用本机文献管理，目录必须与索引一致")
+    serve.add_argument("--catalog-seed", type=Path, help="按文件摘要初始化文献元数据的 JSON")
+    serve.add_argument("--update-encoder", type=Path, help="BM25 模式下同步维护本地向量的模型目录")
     serve.add_argument("--llm", type=Path, default=Path("local/generator/model.gguf"))
     serve.add_argument("--model-timeout", type=float, default=60, help="单次推理超时秒数，默认 60")
     serve.add_argument("--retries", type=int, choices=(0, 1, 2), default=1, help="Agent 整轮重试次数")
@@ -150,8 +153,16 @@ def main():
                 from .api import create_app
             except ImportError:
                 parser.error('请安装服务依赖：python -m pip install ".[api]"')
+            catalog = None
+            if args.manage_dir:
+                from .catalog import Catalog
+                encoder = vector.encoder if args.model_dir else (
+                    LocalEncoder(args.update_encoder) if args.update_encoder else None)
+                catalog = Catalog(args.db, args.manage_dir, seed=args.catalog_seed, encoder=encoder)
+            elif args.catalog_seed or args.update_encoder:
+                parser.error("请先指定 --manage-dir")
             app = create_app(args.db, args.llm, search=retrieve, timeout=args.model_timeout,
-                             retries=args.retries)
+                             retries=args.retries, catalog=catalog)
             uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False)
             return
         if args.action == "agent":
