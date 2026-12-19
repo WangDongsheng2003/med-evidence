@@ -207,7 +207,10 @@ def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=
             @app.get("/qa/benchmark")
             def benchmark():
                 try:
-                    data = load_report(db, report)
+                    paths = report if isinstance(report, list) else [report]
+                    data = load_report(db, paths[0])
+                    if len(paths) > 1:
+                        data["alternatives"] = [load_report(db, path) for path in paths[1:]]
                 except (ValueError, KeyError, TypeError, OSError) as exc:
                     raise HTTPException(409, "评测报告失效或文献已变更，请用当前索引重新评测。") from exc
                 return JSONResponse(data, headers={"Cache-Control": "no-store"})

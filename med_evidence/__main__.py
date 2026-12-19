@@ -24,7 +24,8 @@ def main():
     serve.add_argument("--port", type=int, default=8000, help="本地端口，默认 8000")
     serve.add_argument("--manage-dir", type=Path, help="启用本机文献管理，目录必须与索引一致")
     serve.add_argument("--catalog-seed", type=Path, help="按文件摘要初始化文献元数据的 JSON")
-    serve.add_argument("--evaluation-report", type=Path, help="在文献管理模式下展示本机评测报告")
+    serve.add_argument("--evaluation-report", type=Path, action="append",
+                       help="本机评测报告，可重复指定，第一份默认展示")
     serve.add_argument("--update-encoder", type=Path, help="BM25 模式下同步维护本地向量的模型目录")
     serve.add_argument("--llm", type=Path, default=Path("local/generator/model.gguf"))
     serve.add_argument("--model-timeout", type=float, default=60, help="单次推理超时秒数，默认 60")

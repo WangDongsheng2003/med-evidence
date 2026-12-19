@@ -1,10 +1,24 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { baselineChange, counts, foldedReference, refusalReason, scoreAnswer, verdict } from '../src/scoring.js'
+import { baselineChange, counts, coverageCounts, foldedReference, refusalReason, scoreAnswer, verdict } from '../src/scoring.js'
 
 const docs = { manual: 'hash' }
 const row = { relevant: ['manual#2'], phrases: ['required text'] }
 const citation = { sha256: 'hash', page: 2, text: 'required\ntext' }
+
+test('complete questions and individual page excerpts use separate denominators', () => {
+  const one = {matched:['a#1']}, both = {matched:['a#1','b#1']}
+  const coverage = {retrieved:both, first:one, selected:both, primary:one}
+  const sample = {anchors:{'a#1':'one','b#1':'two'}, relevant:both.matched,
+    scores:{BM25:{coverage, outcome:'answered',full_coverage:true,all_phrases:true}}}
+  const stats = coverageCounts([sample, {scores:{BM25:{}}}], 'BM25')
+  assert.deepEqual([stats.total,stats.evidence,stats.primary,stats.hits.primary], [1,2,0,1])
+  assert.equal(stats.selected, 1)
+  assert.equal(verdict(sample.scores.BM25, sample), '缺原文')
+  const swapped = [{sha256:'a',page:1,text:'two'}, {sha256:'b',page:1,text:'one'}]
+  assert.equal(verdict(scoreAnswer({...sample, phrases:['one','two']},
+    {status:'answered', citations:swapped}, {a:'a',b:'b'})), '缺原文')
+})
 
 test('flag folded reference pages by filename and page, including aliases', () => {
   const sample = { ...row, scores: {BM25: {}, RRF: {supplementary: []}} }

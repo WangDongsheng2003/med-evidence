@@ -14,16 +14,36 @@ export function scoreAnswer(row, result, documents) {
   return {
     outcome, cited: pages, full_coverage: full, exact_pages: full && row.relevant.length === pages.length,
     all_phrases: positive && missing.length === 0, missing_phrases: missing,
+    anchorsMatched: row.anchors && Object.entries(row.anchors).every(([page, phrase]) =>
+      result.citations.some(c => sources.get(c.sha256) + '#' + c.page === page &&
+        c.text.trim().replace(/\s+/g, ' ').includes(phrase))),
     stats: result.stats, reason: result.reason,
   }
 }
 
-export function verdict(score) {
+export function coverageCounts(rows, name) {
+  const labeled = rows.filter(row => row.anchors && row.scores[name].coverage)
+  const counts = { total: labeled.length, retrieved: 0, first: 0, selected: 0, primary: 0,
+    evidence: 0, hits: { retrieved: 0, first: 0, selected: 0, primary: 0 } }
+  for (const row of labeled) {
+    const coverage = row.scores[name].coverage
+    counts.evidence += row.relevant.length
+    for (const stage of ['retrieved', 'first', 'selected', 'primary']) {
+      counts.hits[stage] += coverage[stage].matched.length
+      if (row.relevant.every(key => coverage[stage].matched.includes(key))) counts[stage]++
+    }
+  }
+  return counts
+}
+
+export function verdict(score, row) {
   if (!score) return '待测'
   if (score.outcome !== 'answered') return ({
     error: '执行异常', false_answer: '误答', false_refusal: '误拒', correct_refusal: '正确拒答',
   })[score.outcome] || '待核对'
   if (!score.full_coverage) return '页未齐'
+  if (score.anchorsMatched === false || (score.coverage && row &&
+      !row.relevant.every(key => score.coverage.primary.matched.includes(key)))) return '缺原文'
   if (!score.all_phrases) return '缺短语'
   return score.exact_pages ? '完全匹配' : '含额外页'
 }

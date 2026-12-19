@@ -13,6 +13,33 @@ from .inference import LocalEncoder, LocalReranker
 from .vectors import VectorSearch
 
 
+def _check_anchors(db, documents, relevant, anchors, number):
+    """Require one verifiable excerpt per document/page before inference."""
+    if not relevant or not isinstance(anchors, dict) or set(anchors) != set(relevant):
+        raise ValueError(f"第 {number} 题的 anchors 必须覆盖且仅覆盖标注页")
+    checked = {}
+    for key, excerpt in anchors.items():
+        name, page = key.rsplit("#", 1)
+        phrase = qa_evaluation._normalize(excerpt) if isinstance(excerpt, str) else ""
+        chunks = db.execute("SELECT text FROM chunks WHERE hash=? AND page=?",
+                            (documents[name], int(page)))
+        if not phrase or not any(phrase in qa_evaluation._normalize(text) for text, in chunks):
+            raise ValueError(f"第 {number} 题的标注原文未在对应页的片段中找到")
+        checked[key] = phrase
+    return checked
+
+
+def _coverage(items, names, anchors):
+    """A phrase on another page or spanning two chunks cannot satisfy this label."""
+    pages, matched = set(), set()
+    for item in items:
+        page = f"{names[item['sha256']]}#{item['page']}"
+        pages.add(page)
+        if page in anchors and anchors[page] in qa_evaluation._normalize(item["text"]):
+            matched.add(page)
+    return dict(pages=sorted(pages), matched=sorted(matched))
+
+
 def run(db_path, dataset, models, *, k=3):
     model = qa.LocalChat(models / "generator/model.gguf")
     vector = VectorSearch(LocalEncoder(models / "encoder"))
@@ -35,10 +62,15 @@ def compare(db_path, dataset, methods, model, k):
             raise ValueError("请至少标注一道有依据的问题")
         records = [dict(query=q, relevant=sorted(relevant), phrases=labels, ranked={}, scores={})
                    for q, relevant, labels in cases]
-        for record, case in zip(records, json.loads(raw.decode("utf-8-sig"))["cases"]):
+        inputs = json.loads(raw.decode("utf-8-sig"))["cases"]
+        for number, (record, case) in enumerate(zip(records, inputs), 1):
+            if "anchors" in case:
+                record["anchors"] = _check_anchors(db, meta["documents"], record["relevant"],
+                                                   case["anchors"], number)
             if "group" in case:
-                if case["group"] not in ("regression", "development", "holdout"):
-                    raise ValueError("group 仅支持 regression、development 或 holdout")
+                if case["group"] not in ("regression", "development", "holdout",
+                                         "double", "triple", "cross", "exception"):
+                    raise ValueError("未知的题组 group")
                 record["group"] = case["group"]
         retrieval, local = {}, {}
         prepared = {}
@@ -82,13 +114,19 @@ def compare(db_path, dataset, methods, model, k):
             start = time.perf_counter()
             try:
                 answer = qa._decide(q, hits, n, generate, ["strict"])["strict"]
-                answer = qa.focus_answer(q, answer)
             except qa.OutputLimit:
                 answer = dict(status="failed", reason="output_limit", citations=[])
             except qa.GenerationError:
                 answer = dict(status="failed", reason="generation_error", citations=[])
+            selected = answer["citations"]
+            answer = qa.focus_answer(q, answer)
             elapsed = round(retrieval_ms + 1000 * (time.perf_counter() - start), 2)
             row = qa_evaluation._score(answer, names, relevant, labels)
+            if "anchors" in record:
+                stages = dict(retrieved=hits, first=selected[:1], selected=selected,
+                              primary=answer["citations"])
+                row["coverage"] = {step: _coverage(items, names, record["anchors"])
+                                   for step, items in stages.items()}
             row["supplementary"] = answer.get("supplementary", [])
             row.update(ms=elapsed, usage=model.last_usage, model_called=called)
             record["scores"][name] = row
@@ -115,6 +153,7 @@ def with_baseline(data, previous):
     for i, (row, old) in enumerate(zip(data["cases"], previous["cases"]), 1):
         if (any(row[key] != old[key] for key in ("query", "relevant", "phrases", "ranked"))
                 or row.get("group") != old.get("group")
+                or row.get("anchors") != old.get("anchors")
                 or row["scores"].keys() != old["scores"].keys()):
             raise ValueError(f"第 {i} 题的题目、分组、标注或检索结果不匹配")
         baseline = {}

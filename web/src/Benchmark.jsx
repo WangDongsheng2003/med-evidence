@@ -3,7 +3,7 @@ import { ChevronRight, Download, Search, ListChecks, X } from 'lucide-react'
 import { Consent } from './Knowledge'
 import { Answer, Busy, Notice, Supplementary } from './shared'
 import { request, streamQA } from './client'
-import { baselineChange, counts, foldedReference, refusalReason, scoreAnswer, verdict } from './scoring'
+import { baselineChange, counts, coverageCounts, foldedReference, refusalReason, scoreAnswer, verdict } from './scoring'
 import './benchmark.css'
 
 const pct = n => n == null ? '—' : (n * 100).toFixed(1).replace(/\.0$/, '') + '%'
@@ -36,7 +36,26 @@ function Tables({ data, positives }) {
   </div>
 }
 
-const groups = { regression: '回归题', development: '调试题', holdout: '独立验证题' }
+const groups = { regression: '回归题', development: '调试题', holdout: '独立验证题',
+  double: '双页题', triple: '三页题', cross: '跨文献题', exception: '否定与例外题' }
+
+function EvidenceCheck({ rows }) {
+  const stages = ['retrieved', 'first', 'selected', 'primary']
+  return <div className="evidenceCheck">
+    <strong>逐页原文核对</strong>
+    <div className="tableScroll"><table>
+      <thead><tr><th>方案</th><th>检索候选</th><th>仅留首条</th><th>折叠前</th><th>主引用</th></tr></thead>
+      <tbody>{['BM25', 'RRF'].map(name => {
+        const stats = coverageCounts(rows, name)
+        return <tr key={name}><th>{name}</th>{stages.map(key =>
+          <td key={key}>{stats.total ? <>
+            <b>{stats[key]}/{stats.total} 题</b><br />{stats.hits[key]}/{stats.evidence} 条
+          </> : '—'}</td>)}</tr>
+      })}</tbody>
+    </table></div>
+    <p>上行统计集齐全部依据的题数，下行统计在指定页命中的原文条数。首条取校验后第一段，折叠前与主引用使用同一次生成结果。</p>
+  </div>
+}
 
 function Refusals({ rows, compare }) {
   return <div className="evalRefusals">
@@ -60,23 +79,36 @@ function Refusals({ rows, compare }) {
   </div>
 }
 
-function Badge({ score }) {
-  const good = score && (score.outcome === 'correct_refusal' || (score.full_coverage && score.all_phrases))
-  return <span className={'evalTag ' + (!score ? '' : good ? 'pass' : 'fail')}>{verdict(score)}</span>
+function Badge({ score, row }) {
+  const label = verdict(score, row)
+  const good = ['正确拒答', '完全匹配', '含额外页'].includes(label)
+  return <span className={'evalTag ' + (!score ? '' : good ? 'pass' : 'fail')}>{label}</span>
 }
 
 function Details({ row, open, cloud }) {
   return <div className="evalDetail">
     <div className="evalRefs">
       <div><strong>标注依据</strong>
-        <p>{row.relevant.join('、') || '库外问题，应拒答'}</p>
-        {row.phrases.length > 0 && <p>关键短语　{row.phrases.join(' · ')}</p>}
+        {row.anchors ? row.relevant.map((key, i) =>
+          <p key={key}><b>依据 {i+1}</b>　{key}<br />“{row.anchors[key]}”</p>) : <>
+          <p>{row.relevant.join('、') || '库外问题，应拒答'}</p>
+          {row.phrases.length > 0 && <p>关键短语　{row.phrases.join(' · ')}</p>}
+        </>}
       </div>
       {Object.entries(row.scores).map(([name, item]) =>
         <div key={name}><strong>{name} · {seconds(item.ms)}</strong>
-          {row.baseline && <p>基线 {verdict(row.baseline[name])} → 本次 {verdict(item)}<br />
+          {row.baseline && <p>基线 {verdict(row.baseline[name])} → 本次 {verdict(item, row)}<br />
             输出 token　{row.baseline[name].completion_tokens ?? '—'} → {item.usage?.completion_tokens ?? '—'}</p>}
           <p>{item.cited.join('、') || refusalReason(item.reason) || item.reason || '无引用'}</p>
+          {item.coverage && row.relevant.map((key, i) => {
+            const c = item.coverage
+            const status = c.primary.matched.includes(key) ? '主引用命中'
+              : c.selected.matched.includes(key) ? '已折叠'
+              : c.retrieved.matched.includes(key) ? (item.model_called ? '候选命中，未进入回答' : '候选命中，预检拒答')
+              : c.retrieved.pages.includes(key) ? '页码命中，未找到原文' : '未检索到该页'
+            return <p key={key} className={c.primary.matched.includes(key) ? '' : 'warn'}>
+              依据 {i+1} · {status}</p>
+          })}
           {item.model_called === false && <p>本地预检已拒答，未调用模型。</p>}
           {item.missing_phrases?.length > 0 && <p className="warn">缺少　{item.missing_phrases.join(' · ')}</p>}
           <div className="links">{item.evidence_ids.map((id, i) =>
@@ -94,10 +126,11 @@ function Details({ row, open, cloud }) {
 }
 
 export default function Benchmark({ open }) {
-  const [data, setData] = useState(null)
+  const [main, setData] = useState(null)
+  const [report, setReport] = useState(0)
   const [error, setError] = useState('')
   const [active, setActive] = useState(null)
-  const [cloud, setCloud] = useState({})
+  const [results, setResults] = useState({})
   const [preview, setPreview] = useState(null)
   const [busy, setBusy] = useState('')
   const [filter, setFilter] = useState('all')
@@ -107,7 +140,11 @@ export default function Benchmark({ open }) {
     request('/qa/benchmark').then(setData).catch(e => setError(e.message))
     return () => job.current?.abort()
   }, [])
-  if (!data) return error ? <Notice text={error} /> : <Busy text="正在载入评测报告" />
+  if (!main) return error ? <Notice text={error} /> : <Busy text="正在载入评测报告" />
+  const reports = [main, ...(main.alternatives || [])]
+  const data = reports[report]
+  const cloud = results[report] || {}
+  const anchored = data.cases.some(row => row.anchors)
   const positives = data.cases.filter(row => row.relevant.length).length
   const completed = Object.keys(cloud).length
   const compare = data.cases.every(row => row.baseline)
@@ -122,7 +159,12 @@ export default function Benchmark({ open }) {
     if (filter === 'multi') return row.relevant.length > 1
     if (filter === 'folded') return Object.values(row.scores).some(item => item.supplementary?.length)
     if (filter === 'lost') return foldedReference(row)
-    if (filter === 'diff') return verdict(row.scores.BM25) !== verdict(row.scores.RRF)
+    if (filter === 'diff') return verdict(row.scores.BM25, row) !== verdict(row.scores.RRF, row)
+    if (filter === 'miss') return Object.values(row.scores).some(item =>
+      item.coverage && item.coverage.retrieved.matched.length < row.relevant.length)
+    if (filter === 'blocked') return Object.values(row.scores).some(item =>
+      item.coverage && item.coverage.retrieved.matched.length === row.relevant.length &&
+      item.coverage.primary.matched.length < row.relevant.length)
     if (filter === 'review') return Object.values(row.scores).some(item =>
       ['false_answer', 'false_refusal', 'error'].includes(item.outcome))
     return true
@@ -150,7 +192,7 @@ export default function Benchmark({ open }) {
         if (kind === 'status') setBusy(text)
       })
       const score = scoreAnswer(row, result, data.documents)
-      setCloud(prev => ({ ...prev, [index]: { score, result } }))
+      setResults(prev => ({ ...prev, [report]: { ...prev[report], [index]: { score, result } } }))
     } catch (e) {
       setError(e.name === 'AbortError' ? '已停止接收。' : e.message)
     } finally {
@@ -172,6 +214,18 @@ export default function Benchmark({ open }) {
     <div className="intro">
       <div><h1>问答评测</h1>
         <p>{Object.keys(data.documents).length} 份文献 · {positives} 道有依据题 · {data.cases.length - positives} 道库外题</p></div>
+      {reports.length > 1 && <select aria-label="评测报告" disabled={!!busy || !!preview} value={report}
+        onChange={e => {
+          setReport(Number(e.target.value))
+          setGroup('all')
+          setFilter('all')
+          setActive(null)
+          setError('')
+        }}>
+        {reports.map((item, i) => <option key={i} value={i}>
+          {i+1} · {item.cases.some(row => row.anchors) ? '逐页原文评测' : '常规评测'}（{item.cases.length} 题）
+        </option>)}
+      </select>}
       <button className="secondary" disabled={!completed} onClick={download}><Download />导出对照结果 ({completed})</button>
     </div>
     <Tables data={data} positives={positives} />
@@ -189,6 +243,8 @@ export default function Benchmark({ open }) {
           <option value="out">库外题</option><option value="diff">两种本地结果不同</option>
           <option value="review">误答、误拒与异常</option>
           <option value="multi">多页标注题</option>
+          {anchored && <option value="miss">候选原文不齐</option>}
+          {anchored && <option value="blocked">候选齐全但回答缺依据</option>}
           {focused && <option value="folded">含补充来源</option>}
           {focused && <option value="lost">标注页被折叠</option>}
           {compare && <option value="previous">基线异常题</option>}
@@ -196,6 +252,7 @@ export default function Benchmark({ open }) {
         </select>
       </div>
       <Refusals rows={visible} compare={compare} />
+      {anchored && <EvidenceCheck rows={visible} />}
       {!visible.length && <p className="small">当前筛选条件下没有题目。</p>}
       <p className="small">以上拒答统计随筛选更新。展开查看原文。DeepSeek 先在本机核对候选，依据不足时直接拒答，其余逐题确认后发送。刷新前请导出对照结果。</p>
       <div className="evalLine evalHead"><span>问题</span><span>BM25</span><span>RRF</span><span>DeepSeek</span><span>操作</span></div>
@@ -206,7 +263,7 @@ export default function Benchmark({ open }) {
             <button className="evalQuestion" aria-expanded={active === i} disabled={!!busy}
               onClick={() => { setActive(active === i ? null : i); setError('') }}>
               <ChevronRight /><small>{String(i+1).padStart(2, '0')}</small>{row.query}</button>
-            <Badge score={row.scores.BM25} /><Badge score={row.scores.RRF} /><Badge score={cloud[i]?.score} />
+            <Badge score={row.scores.BM25} row={row} /><Badge score={row.scores.RRF} row={row} /><Badge score={cloud[i]?.score} />
             <button className="link" disabled={!!busy} onClick={() => run(i)}>{cloud[i] ? '再测' : '预览'} ↗</button>
           </div>
           {active === i && <>

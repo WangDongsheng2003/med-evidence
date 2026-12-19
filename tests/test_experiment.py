@@ -3,12 +3,51 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import Mock
 
 from med_evidence import evaluation, experiment, library, qa
 from med_evidence.index import search_index
 
 
 class ExperimentTests(unittest.TestCase):
+    def test_anchor_needs_correct_document_page_and_unsplit_text(self):
+        labels = {"a#1": "first line", "b#1": "second line"}
+        chunks = [dict(sha256="a", page=1, text="first\nline second line"),
+                  dict(sha256="b", page=1, text="second"),
+                  dict(sha256="b", page=1, text="line"),
+                  dict(sha256="b", page=2, text="second line")]
+        result = experiment._coverage(chunks, {"a": "a", "b": "b"}, labels)
+        self.assertEqual(result["pages"], ["a#1", "b#1", "b#2"])
+        self.assertEqual(result["matched"], ["a#1"])
+
+    def test_same_selection_is_scored_three_ways_without_leaking_anchors(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        db = root / "index.db"
+        library.sync(db, Path("examples"))
+        source = json.loads(Path("examples/evaluation.json").read_text(encoding="utf-8"))
+        case = source["cases"][6]
+        source["cases"] = [case]
+        case["group"] = "double"
+        case["anchors"] = dict(zip(["manual.pdf#1", "manual.pdf#2"], case["phrases"]))
+        path = root / "set.json"
+        path.write_text(json.dumps(source))
+        model = Mock(return_value='{"sources":[1,2]}')
+        methods = {"BM25": search_index, "RRF": search_index}
+        report = experiment.compare(db, path, methods, model, 2)
+        self.assertEqual(model.call_count, 2)
+        payload = json.loads(model.call_args.args[0][-1]["content"])
+        self.assertEqual(set(payload), {"question", "evidence"})
+        scores = report["cases"][0]["scores"]["BM25"]["coverage"]
+        self.assertEqual(len(scores["first"]["matched"]), 1)
+        self.assertEqual(len(scores["selected"]["matched"]), 2)
+        self.assertEqual(scores["selected"], scores["primary"])
+        for invalid in ({"manual.pdf#1": "x"}, dict.fromkeys(case["anchors"], "nonexistent")):
+            case["anchors"] = invalid
+            path.write_text(json.dumps(source))
+            with self.assertRaises(ValueError):
+                experiment.compare(db, path, methods, model, 2)
+        self.assertEqual(model.call_count, 2)
+
     def test_same_retrieval_is_reused_and_errors_stay_in_denominator(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         db = root / "study.sqlite3"

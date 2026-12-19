@@ -197,6 +197,14 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
                     dataset="test", local={"test": 1}, retrieval={"test": 1})
         report.write_text(json.dumps(data))
         self.assertEqual(load_report(db, report)["dataset"], "test")
+        second = root / "second.json"
+        second.write_text(json.dumps(dict(data, dataset="second")))
+        app = create_app(db, root / "missing", catalog=Catalog(db, folder), report=[report, second])
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     base_url="http://localhost") as client:
+            response = await client.get("/qa/benchmark", headers={"X-Med-Evidence": "local"})
+            self.assertEqual(response.json()["dataset"], "test")
+            self.assertEqual(response.json()["alternatives"][0]["dataset"], "second")
         data["settings"]["overlap"] += 1
         report.write_text(json.dumps(data))
         with self.assertRaises(ValueError):
