@@ -11,7 +11,7 @@ from .index import validate_query
 
 KEEP_TURNS = 20
 _MISSING = re.compile(r"缺失|缺少|未提供|未设置|未填写|未给出")
-_FOLLOW = re.compile(r"^(?:这种情况下|在这种情况下|那种情况下|上述情况下|此时|这时|那还|那么还|那它|它的|它还)")
+_FOLLOW = re.compile(r"^(?:这种情况下|在这种情况下|那种情况下|上述情况下|此时|这时|那(?:么)?(?=怎么办)|那还|那么还|那它|它的|它还)")
 _SCHEMA = """CREATE TABLE IF NOT EXISTS dialogue_v1(
     session TEXT NOT NULL, turn INTEGER NOT NULL, version TEXT NOT NULL,
     record TEXT NOT NULL, PRIMARY KEY(session, turn))"""
@@ -78,6 +78,10 @@ def history(path: Path, session: str, limit=KEEP_TURNS, *, answers=False):
             for row in turns:
                 citations = [dict(id=i, **library._quote(db, ref))
                              for i, ref in zip(row["citation_ids"], row["evidence_ids"])]
+                for citation in citations:
+                    span = row.get("extracts", {}).get(str(citation["id"]))
+                    if span:
+                        citation["text"] = " ".join(citation["text"].split())[slice(*span)]
                 row["answer"] = qa._render(citations)["answer"] if citations else qa.REFUSAL
         if version != _version(path):
             raise SessionConflict("读取期间索引发生变化，请重新查看历史")
@@ -123,10 +127,9 @@ def _check_follow_up(result, topic, question):
     result["trace"][-1]["accepted"] = [c["id"] for c in result["citations"]]
 
 
-def chat(path: Path, session: str, question: str, complete, *, from_turn=None,
-         memory_chars=160, standalone=False, **options):
-    """Run one turn. Follow-ups reuse a bounded topic, never previous assistant text."""
-    validate_query(question, options.get("k", 3))
+def prepare(path, session, question, *, from_turn=None, memory_chars=160, standalone=False, k=3):
+    """Resolve a bounded topic without opening a write transaction."""
+    validate_query(question, k)
     if type(memory_chars) is not int or not 1 <= memory_chars <= 400:
         raise ValueError("历史主题预算须在 1 到 400 个字符之间")
     if from_turn is not None and (type(from_turn) is not int or from_turn < 1 or standalone):
@@ -151,7 +154,13 @@ def chat(path: Path, session: str, question: str, complete, *, from_turn=None,
             return _clarify(session, "memory_limit")
         parent = wanted
 
-    result = agent.run(path, effective, complete, **options)
+    return dict(path=path, session=session, question=question, effective=effective,
+                topic=topic, parent=parent, version=version, previous=previous)
+
+
+def finish(result, *, path, session, question, effective, topic, parent, version, previous):
+    """Commit one completed answer if its index and previous turn are still current."""
+    store = _store(path, session)
     if result["status"] == "failed":
         return dict(**result, session=session, turn=None, from_turn=parent,
                     effective_question=effective, memory_chars=len(topic or ""))
@@ -165,6 +174,19 @@ def chat(path: Path, session: str, question: str, complete, *, from_turn=None,
                   reason=result.get("reason"),
                   citation_ids=[c["id"] for c in result["citations"]],
                   evidence_ids=[c["evidence_id"] for c in result["citations"]])
+    if result.get("extracts"):
+        record["extracts"] = {str(i): span for i, span in result["extracts"].items()
+                              if i in record["citation_ids"]}
     _append(store, session, version, previous, record)
     return dict(**result, session=session, turn=record["turn"], from_turn=parent,
                 effective_question=effective, memory_chars=len(topic or ""))
+
+
+def chat(path: Path, session: str, question: str, complete, *, from_turn=None,
+         memory_chars=160, standalone=False, **options):
+    """Run one turn. Follow-ups reuse a bounded topic, never previous assistant text."""
+    state = prepare(path, session, question, from_turn=from_turn, memory_chars=memory_chars,
+                    standalone=standalone, k=options.get("k", 3))
+    if "status" in state:
+        return state
+    return finish(agent.run(path, state["effective"], complete, **options), **state)

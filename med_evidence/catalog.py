@@ -192,7 +192,7 @@ def mount(app, catalog):
 
     @app.middleware("http")
     async def local_only(request, call_next):
-        if request.url.path.startswith("/documents"):
+        if request.url.path.startswith(("/documents", "/qa/")):
             origin = request.headers.get("origin")
             if ((origin and origin != str(request.base_url).rstrip("/"))
                     or (request.method != "GET" and request.headers.get("x-med-evidence") != "local")):

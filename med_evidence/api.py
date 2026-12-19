@@ -190,7 +190,9 @@ def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=
 
     if catalog is not None:
         from .catalog import mount
+        from .streaming import mount_qa
         mount(app, catalog)
+        mount_qa(app, db, worker, model_slot, search, retries)
 
     # Register last so the optional workbench never masks API routes.
     web = Path(__file__).with_name("_web")

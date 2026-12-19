@@ -1,0 +1,130 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from med_evidence import library
+
+try:
+    import httpx
+    from med_evidence import deepseek
+    from med_evidence.api import create_app
+    from med_evidence.catalog import Catalog
+except ImportError:
+    httpx = None
+
+
+def frames(response):
+    return [(x.splitlines()[0][7:], json.loads(x.splitlines()[1][6:]))
+            for x in response.text.strip().split("\n\n")]
+
+
+@unittest.skipIf(httpx is None, "requires api extras")
+class StreamingTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        db = root / "manual.db"
+        folder = Path("examples")
+        library.sync(db, folder)
+        catalog = Catalog(db, folder)
+        app = create_app(db, root / "missing", catalog=catalog)
+        self.client = await self.enterAsyncContext(httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://localhost",
+            headers={"X-Med-Evidence": "local"}))
+        self.source = catalog.listing()["documents"][0]["id"]
+        self.body = dict(provider="deepseek", session="lab", source=self.source,
+                         question="像素间距缺失时保留什么？")
+        self.headers = {"X-DeepSeek-Key": "x" * 32}
+
+    async def preview(self):
+        response = await self.client.post("/qa/preview", json=self.body)
+        self.assertEqual(response.status_code, 200)
+        return response.json()
+
+    async def history(self, **options):
+        params = dict(session="lab", provider="deepseek", source=self.source)
+        params.update(options)
+        return (await self.client.get("/qa/history", params=params)).json()["turns"]
+
+    async def stream(self, **changes):
+        return await self.client.post("/qa/stream", json=dict(self.body, **changes), headers=self.headers)
+
+    async def test_preview_and_replay(self):
+        info = await self.preview()
+        self.assertEqual(set(info["data"]), {"question", "evidence"})
+        quote = info["data"]["evidence"][0]
+        self.assertEqual(set(quote), {"id", "text"})
+        line = "[1] " + quote["text"]
+
+        async def mock_stream(key, data):
+            self.assertEqual(info["data"], data)
+            yield line
+
+        with patch.object(deepseek, "stream", mock_stream):
+            response = await self.stream(confirmation=info["confirmation"])
+            events = frames(response)
+            self.assertEqual([k for k, _ in events], ["status", "status", "delta", "done"])
+            self.assertEqual(events[-1][1]["answer"], line)
+            self.assertNotIn("x" * 32, response.text)
+            self.assertEqual((await self.history())[0]["answer"], line)
+            self.assertFalse(await self.history(provider="local"))
+            self.assertFalse(await self.history(source=""))
+            stale = await self.stream(confirmation=info["confirmation"])
+            self.assertEqual(frames(stale)[-1][0], "error")
+
+    async def test_no_send_without_approval(self):
+        with patch.object(deepseek, "stream") as remote:
+            info = await self.preview()
+            for changes in [{}, dict(question="像素间距是什么？", confirmation=info["confirmation"])]:
+                self.assertEqual(frames(await self.stream(**changes))[-1][0], "error")
+            for changes in [dict(source="0"*64), dict(question="像素间距文件如何导出到飞书？")]:
+                self.assertEqual(frames(await self.stream(**changes))[-1][1]["status"], "abstained")
+            denied = await self.client.post("/qa/preview", json=self.body, headers={"Origin": "https://example.org"})
+            self.assertEqual(denied.status_code, 403)
+            remote.assert_not_called()
+
+    async def test_invalid_or_interrupted_never_saved(self):
+        info = await self.preview()
+        for suffix in ("[99] invalid", "[1] 改写的原文。", "", "[]"):
+            async def broken(key, data):
+                if suffix:
+                    yield suffix
+                else:
+                    yield "[1] " + data["evidence"][0]["text"]
+                raise deepseek.CloudError("interrupted")
+            with patch.object(deepseek, "stream", broken):
+                events = frames(await self.stream(confirmation=info["confirmation"]))
+                self.assertEqual(events[-1][0], "error")
+                self.assertFalse(await self.history())
+
+    async def test_upstream_frames(self):
+        def packet(text, finish=None):
+            choice = dict(delta=dict(content=text), finish_reason=finish)
+            return "data: " + json.dumps(dict(choices=[choice])) + "\n\n"
+        start = ": keepalive\n\n" + packet("[1] ") + packet("原文。\n[2] 其他。", "stop")
+        async def parse(text):
+            return [x async for x in deepseek.lines(httpx.Response(200, text=text))]
+        self.assertEqual(await parse(start + "data: [DONE]\n\n"), ["[1] 原文。", "[2] 其他。"])
+        for data in [start, packet("[]", "length"), packet("[]") + "data: [DONE]\n\n"]:
+            with self.assertRaises(deepseek.CloudError):
+                await parse(data)
+
+    async def test_only_whole_matching_text_and_span(self):
+        evidence = [dict(id=1, text="使用前检查。 像素间距缺失时保留像素值。 禁止推算。")]
+        original = "像素间距缺失时保留像素值。"
+        item, (a, b) = deepseek.excerpt("[1] " + original, evidence, self.body["question"], {})
+        self.assertEqual(evidence[0]["text"][a:b], original)
+        self.assertEqual(item["text"], original)
+        for line in ["[1] 保留像素值。", "[1] 像素间距缺失时。", "[1] 禁止推算。"]:
+            with self.assertRaises(deepseek.CloudError):
+                deepseek.excerpt(line, evidence, self.body["question"], {})
+
+    async def test_local_and_clarify(self):
+        with patch("med_evidence.streaming.qa.ask", return_value={"answer": "local"}) as run:
+            events = frames(await self.stream(provider="local", session=None))
+            self.assertEqual(events[-1][1]["answer"], "local")
+            run.assert_called_once()
+        result = frames(await self.stream(question="那怎么办？"))[-1][1]
+        self.assertEqual(result["status"], "clarify")
+        self.assertFalse(await self.history())

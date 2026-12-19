@@ -1,5 +1,6 @@
 """Local retrieval-augmented answers with snapshot-bound citations."""
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -148,6 +149,22 @@ def _validate(raw, evidence, question, policy="strict"):
     return _extract(ids, evidence, question, policy)
 
 
+# Domain words alone do not establish that a document explains an operation.
+# Require specific supporting language for common administrative questions.
+_INTENTS = [
+    (r"挂号费|收费标准|多少钱|价格|费用是多少|how much|\bprice\b", r"挂号费|收费|价格|元[/／次]|费用|\b(?:price|fee|cost)\b"),
+    (r"快递|邮寄|寄到|寄送|\bcourier\b", r"快递|邮寄|寄送|物流|\b(?:courier|shipping|delivery)\b"),
+    (r"导出|\bexport\b", r"导出|\bexport(?:ed|ing|s)?\b"),
+    (r"飞书|\b(?:feishu|bitable)\b", r"飞书|\b(?:feishu|bitable)\b"),
+    (r"如何.{0,10}(?:编辑|修改)|how to edit", r"编辑|修改|设置|\b(?:edit|modify|change)\b"),
+]
+
+
+def supported_intent(question, text):
+    return all(not re.search(ask, question, re.I) or re.search(proof, text, re.I)
+               for ask, proof in _INTENTS)
+
+
 def _extract(ids, evidence, question, policy):
     by_id = {item["id"]: item for item in evidence}
     if any(type(i) is not int or i not in by_id for i in ids):
@@ -159,7 +176,7 @@ def _extract(ids, evidence, question, policy):
     for i in dict.fromkeys(ids):
         item = by_id[i]
         overlap = query_terms.intersection(_tokens(item["text"], policy))
-        if overlap:
+        if overlap and supported_intent(question, item["text"]):
             citations.append(item)
             shared.update(overlap)
     required = 1 if policy == "relaxed" else min(2, len(query_terms))
@@ -181,6 +198,8 @@ def _decide(question, evidence, retrieved, generate, policies):
     if not evidence:
         result = _abstain("context_too_small" if retrieved else "no_hits")
         return {p: dict(**info, **result) for p in policies}
+    if not any(supported_intent(question, item["text"]) for item in evidence):
+        return {p: dict(**info, **_abstain("unsupported_intent")) for p in policies}
     messages = _messages(question, evidence)
     if generate is None:
         return {p: dict(**info, status="preview", messages=messages, evidence=evidence)
