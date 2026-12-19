@@ -56,6 +56,19 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(third["effective_question"], "像素间距缺失时，那还需要核对什么？")
         self.assertEqual(third["memory_chars"], result["memory_chars"])
 
+    def test_missing_condition_excludes_ordinary_output_rule(self):
+        general = dict(id=1, text="测量面积以工具输出为准。面积等于前景像素数乘以行间距和列间距。")
+        missing = dict(id=2, text="缺少像素间距时，不输出平方毫米面积。")
+        for items in ([general], [general, missing], [missing, general]):
+            with self.subTest(items=items):
+                result = dict(policy="strict", trace=[{}], **qa._render(items))
+                sessions._check_follow_up(result, "像素间距缺失时", NEXT)
+                expected = [missing] if missing in items else []
+                self.assertEqual(result["citations"], expected)
+                self.assertEqual(result["trace"][-1]["accepted"], [c["id"] for c in expected])
+                if not expected:
+                    self.assertEqual(result["reason"], "weak_follow_up")
+
     def test_unknown_session_and_separate_index_cannot_supply_context(self):
         self.chat(FIRST)
         other = self.root / "other.sqlite3"

@@ -10,6 +10,7 @@ from . import agent, library, planning, qa
 from .index import validate_query
 
 KEEP_TURNS = 20
+_MISSING = re.compile(r"缺失|缺少|未提供|未设置|未填写|未给出")
 _FOLLOW = re.compile(r"^(?:这种情况下|在这种情况下|那种情况下|上述情况下|此时|这时|那还|那么还|那它|它的|它还)")
 _SCHEMA = """CREATE TABLE IF NOT EXISTS dialogue_v1(
     session TEXT NOT NULL, turn INTEGER NOT NULL, version TEXT NOT NULL,
@@ -101,8 +102,13 @@ def _check_follow_up(result, topic, question):
     context = qa._tokens(topic, policy)
     focus = qa._tokens(_FOLLOW.sub("", question, count=1), policy)
     required = max(1, min(2, len(context)))
+    # Generic output rules can share both the field name and the requested
+    # quantity without saying what happens when the field is missing.
+    needs_missing = _MISSING.search(topic)
     keep = []
     for citation in result["citations"]:
+        if needs_missing and not _MISSING.search(citation["text"]):
+            continue
         words = qa._tokens(citation["text"], policy)
         if words & focus and len(words & context) >= required:
             keep.append(citation)

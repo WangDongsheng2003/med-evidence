@@ -97,13 +97,22 @@ class AgentTests(unittest.TestCase):
                 self.assertEqual(result["citations"], [])
 
     def test_context_budget_keeps_original_ids_and_never_truncates(self):
-        hits = library.query(self.db, QUESTION)["hits"]
-        limit = len(library.show(self.db, hits[1]["evidence_id"])["text"])
+        # PDF readers can produce different amounts of layout whitespace.
+        # Deliberately rank the longer of the two real passages first.
+        def longest_first(db, text, k):
+            return sorted(search_index(db, text, k),
+                          key=lambda m: len(library._quote(db, m.key)["text"]), reverse=True)
+
+        hits = library.query(self.db, QUESTION, k=2, search=longest_first)["hits"]
+        long, short = [library.show(self.db, hit["evidence_id"])["text"] for hit in hits]
+        self.assertGreater(len(long), len(short))
+        limit = len(short)
         complete = Mock(side_effect=[call("read", 1, 2), call("answer", 2)])
-        result = agent.run(self.db, QUESTION, complete, k=2, context_chars=limit)
+        result = agent.run(self.db, QUESTION, complete, k=2, context_chars=limit, search=longest_first)
         self.assertEqual(result["trace"][1]["skipped"], [1])
         self.assertEqual(result["evidence_chars"], limit)
         self.assertEqual(result["citations"][0]["id"], 2)
+        self.assertEqual(result["citations"][0]["text"], short)
         result = agent.run(self.db, QUESTION, Mock(return_value=call("read", 1)), k=1,
                            context_chars=1)
         self.assertEqual(result["reason"], "context_too_small")
