@@ -1,4 +1,5 @@
 import asyncio
+import json
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -42,8 +43,54 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         paths = (await self.client.get("/openapi.json")).json()["paths"]
         self.assertEqual(set(paths), {"/health", "/search", "/evidence/{evidence_id}", "/ask",
                                       "/reports/import", "/reports/run", "/segment", "/ultrasound/plan",
-                                      "/agent", "/sessions/{session}/history", "/measure"})
+                                      "/agent", "/sessions/{session}/history", "/measure", "/ultrasound/draft"})
         self.worker.complete.assert_not_called()
+
+    async def test_image_draft_only_accepts_current_values(self):
+        url = "/ultrasound/draft"
+        payload = dict(components=1, selected=False, touches_edge=False,
+                       measurement=dict(unit="px", long=15, short=10, area=150),
+                       features=dict(ratio=0.7, mean=46.2, bright=0))
+        for invalid in [dict(image="secret"), dict(notes="secret"), dict(components=0),
+                        dict(measurement=None, features=None), dict(features=dict(ratio=1, mean=256, bright=1)),
+                        dict(measurement=dict(unit="mm", long=1, short=None, area=8)),
+                        dict(measurement=dict(unit="cm", long=1, short=1, area=8))]:
+            r = await self.client.post(url, json={**payload, **invalid})
+            self.assertEqual(r.status_code, 422)
+            self.assertNotIn("secret", r.text)
+        self.worker.complete.assert_not_called()
+
+        def select(messages, schema):
+            return json.dumps({k: spec["enum"][0] for k, spec in schema["properties"].items()})
+
+        self.worker.complete.side_effect = select
+        result = await self.client.post(url, json=payload)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.headers["cache-control"], "no-store")
+        self.assertIn("150 px²", result.json()["description"])
+        self.assertIn("亮点候选 0 处", result.json()["description"])
+        self.assertIn("标定", result.json()["review"])
+        payload.update(features=None, touches_edge=True,
+                       measurement=dict(unit="mm", area=0.21, long=None, short=None))
+        result = await self.client.post(url, json=payload)
+        self.assertIn("未获得有效中心径线", result.json()["description"])
+        self.assertIn("0.21 mm²", result.json()["description"])
+        self.assertNotIn("亮点", result.json()["description"])
+        self.assertIn("选框", result.json()["review"])
+        payload.update(measurement=None, features=dict(ratio=1, mean=20, bright=None))
+        result = await self.client.post(url, json=payload)
+        self.assertIn("未筛查", result.json()["description"])
+        self.assertNotIn("面积", result.json()["description"])
+
+    async def test_image_draft_rejects_unsupported_model_output(self):
+        data = dict(components=1, selected=False, touches_edge=False, measurement=None,
+                    features=dict(ratio=1, mean=80, bright=1))
+        for raw in ["{}", "null", '{"features":"修改读数","review":"错误内容"}',
+                    '{"features":"x","features":"y","review":"z"}']:
+            self.worker.complete.return_value = raw
+            r = await self.client.post("/ultrasound/draft", json=data)
+            self.assertEqual(r.status_code, 503)
+            self.assertNotIn("错误内容", r.text)
 
     async def test_image_planning_is_text_only_and_bounded(self):
         url = "/ultrasound/plan"

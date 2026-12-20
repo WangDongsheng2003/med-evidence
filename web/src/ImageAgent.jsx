@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Bot, Play } from 'lucide-react'
 import { request } from './client'
+import ImageDraft from './ImageDraft.jsx'
 import { describeRegion, labels, stepsFor, suggestedQuery } from './imageTools'
 import './imageAgent.css'
 
@@ -22,11 +23,14 @@ function Results({ run, geometry, narrow }) {
   const issue = failure || region?.error
   const pending = (search && !lookup) || (steps[0] !== 'search' && !region && !issue)
   const partial = issue || lookup?.error || (steps.includes('features') && region && !region.features)
+  const draft = !pending && !issue && (region?.measure || region?.features)
+    ? <ImageDraft geometry={geometry} run={run} region={region} hits={lookup?.hits} /> : null
   if (run.quick) return <section className="ia-summary" aria-label="影像任务结果" role="status">
     {issue || (!region ? '正在测量…' : <>
       <strong>{region.region}</strong>
       <span>{region.measure}</span>
       <span>{region.features || '未获得特征'}</span>
+      {draft}
     </>)}
   </section>
   return <section className="ia-result" aria-label="影像任务结果">
@@ -49,6 +53,7 @@ function Results({ run, geometry, narrow }) {
     </button>}
     {steps.includes('measure') && !scale && !issue && <p>未标定，仅显示像素。可在「手动量距」里标定后重跑。</p>}
     {steps[0] !== 'search' && <p>候选轮廓和亮点需人工复核。</p>}
+    {draft}
   </section>
 }
 
@@ -116,6 +121,7 @@ export default function ImageAgent({ editor:e, geometry, scale, catalog, narrow 
   async function execute() {
     clear()
     const snapshot = {steps, scale, quick:!custom, selected:!!e.anchor, id:++serial.current,
+      mask:e.result?.binary ? '导入掩膜' : '模型分割', edits:e.strokes.length,
       search:lookup ? {question:query.trim(), k:3, collection} : null}
     if (needsMask) {
       setBusy('正在分割…')

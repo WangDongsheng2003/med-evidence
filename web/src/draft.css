@@ -1,0 +1,36 @@
+.ia-summary .draft-open {margin-left: auto}
+.ia .draft-open {display: inline-flex; white-space: nowrap}
+.ia .draft {display: grid; gap: 14px; margin-top: 16px; color: #214052; line-height: 1.6}
+.draft-facts {border-radius: 10px; padding: 12px 14px; background: #eef9f7; white-space: pre-line; text-wrap: pretty}
+.draft-facts strong {display: block; color: #08615b; margin-bottom: 4px}
+.ia .draft label {font-size: 14px; gap: 6px}
+.ia .draft textarea {width: 100%; line-height: 1.65; resize: vertical}
+.ia .draft-hint, .ia .draft-check span {font-size: 13px; color: #566e7b; overflow-wrap: anywhere}
+.ia .draft summary {color: var(--teal); cursor: pointer}
+.ia .draft .draft-check {display: flex; align-items: flex-start; gap: 8px; cursor: pointer}
+.ia .draft-check input {flex: none; width: 16px; height: 16px; margin: 3px 0; accent-color: var(--teal)}
+.draft details label {margin-top: 10px}
+.draft-footer {display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 12px; border-top: 1px solid var(--line); padding-top: 14px}
+.ia .draft-footer button {display: inline-flex; justify-content: center}
+.ia .draft-footer .link {margin-left: auto}
+@media (max-width: 540px) {
+  .ia .draft-footer .draft-check {width: 100%}
+  .ia .draft-footer .link {margin-left: 0}
+  .ia-summary .draft-open {margin-left: 0}
+}
+.draft-print {display: none}
+@media print {
+  body:has(> .draft-print) > :not(.draft-print),
+  body:has(> .draft-print) dialog {display: none !important}
+  body:has(> .draft-print), html:has(.draft-print) {background: white}
+  .draft-print {display: block; padding: 8mm; color: #193349; font-size: 11pt}
+  .draft-print header {position: static; display: flex; align-items: baseline; justify-content: space-between; font-size: 10pt; border-bottom: 2px solid #087f79; padding-bottom: 3mm; color: #09665f; box-shadow: none}
+  .draft-print h1 {margin: 8mm 0; font-size: 20pt}
+  .draft-print section {break-inside: avoid; padding: 4mm 0; border-bottom: 1px solid #d6e2e8}
+  .draft-print h2 {font-size: 11pt; color: #08655f; margin-bottom: 2mm}
+  .draft-print p {line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere}
+  .draft-print figure {margin: 5mm 0 1mm; border: 1px solid #c8e0df; padding: 4mm; border-radius: 3mm}
+  .draft-print figure svg {display: block; width: 100%; height: auto; margin: 2mm 0 0}
+  .draft-print figcaption, .draft-print figure div {display: flex; justify-content: space-between; font-size: 10pt}
+  .draft-print figure span {font-size: 9pt; color: #506878}
+}

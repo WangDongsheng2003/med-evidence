@@ -15,6 +15,7 @@ from . import agent, library, measurement, qa, report_tools, sessions, segmentat
 from .index import search_index
 from .timed_chat import TimedChat
 from .ultrasound_plan import plan_tools
+from .image_draft import DraftInput, compose
 
 SessionName = Annotated[str, Field(pattern=r"^[\w-]{1,64}$")]
 Page = Annotated[int, Field(ge=1)]
@@ -162,6 +163,15 @@ def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         return JSONResponse(plan, headers={"Cache-Control": "no-store"})
+
+    @app.post("/ultrasound/draft", summary="按已测数值生成本机影像观察草稿")
+    def draft_image(body: DraftInput):
+        try:
+            with model_slot():
+                result = compose(body, worker.complete)
+        except (TimeoutError, ConnectionError, qa.GenerationError, qa.ModelUnavailable) as exc:
+            raise HTTPException(503, "本地模型未生成有效草稿。") from exc
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     @app.post("/reports/run", summary="提取结节、核对报告字段或对比已确认的记录")
     def run_report(body: ReportInput):
