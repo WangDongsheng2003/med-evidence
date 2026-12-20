@@ -1,7 +1,7 @@
 import { useRef, useState, useEffect } from 'react'
 import { Minus, Plus, Maximize, Minimize, Scan, Grid2X2 } from 'lucide-react'
 
-export async function readMask(file) {
+export async function readMask(file, overlay = false) {
   if (file.size > 16 * 1024 * 1024) throw new Error('文件不能超过 16 MiB。')
   const head = new DataView(await file.slice(0, 26).arrayBuffer())
   if (
@@ -25,10 +25,12 @@ export async function readMask(file) {
   bitmap.close()
   const image = ctx.getImageData(0, 0, w, h)
   const p = image.data
+  let count = 0
   for (let i = 0; i < p.length; i += 4) {
     if ((p[i] !== 0 && p[i] !== 255) || p[i + 3] !== 255)
       throw new Error('仅支持 0 和 255 两种像素值，请检查输入掩膜。')
     p[i + 3] = p[i]
+    if (p[i]) count++
   }
   for (let i = 0; i < p.length; i += 4) {
     if (!p[i + 3]) continue
@@ -47,9 +49,10 @@ export async function readMask(file) {
     p[i] = edge ? 118 : 16 + tint * 15
     p[i + 1] = edge ? 255 : 130 + tint * 113
     p[i + 2] = edge ? 237 : 139 + tint * 68
+    if (overlay && !edge) p[i + 3] = 68
   }
   ctx.putImageData(image, 0, 0)
-  return { canvas, file, w, h }
+  return { canvas, file, w, h, count }
 }
 
 export default function Viewer({ mask }) {

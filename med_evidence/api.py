@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import agent, library, measurement, qa, report_tools, sessions
+from . import agent, library, measurement, qa, report_tools, sessions, segmentation
 from .index import search_index
 from .timed_chat import TimedChat
 
@@ -103,6 +103,7 @@ def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=
 
     app = FastAPI(title="MedEvidence", version="0.1.0", lifespan=lifespan, redoc_url=None,
                   description="本地合成示例。先试检索，再按 evidence_id 回读原文。")
+    segmentation.mount(app, Path("local/segmentation"))
 
     @contextmanager
     def model_slot():

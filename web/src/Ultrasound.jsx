@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ImagePlus, Ruler, ZoomIn, ZoomOut, Undo2, X, Scan } from 'lucide-react'
 import { Notice } from './shared'
+import Segment from './Segment'
 import { checkFormat, distance, imagePoint, mmPerPixel } from './calipers'
 import './ultrasound.css'
 
@@ -29,11 +30,15 @@ function Desk({ image }) {
   const [reference, setReference] = useState(null)
   const [length, setLength] = useState('')
   const [warning, setWarning] = useState('')
+  const [overlay, setOverlay] = useState(null)
   const scale = mmPerPixel(reference, length)
 
   useLayoutEffect(() => {
-    canvas.current.getContext('2d').drawImage(image, 0, 0)
-  }, [image])
+    const ctx = canvas.current.getContext('2d')
+    ctx.clearRect(0, 0, image.width, image.height)
+    ctx.drawImage(image, 0, 0)
+    if (overlay) ctx.drawImage(overlay, 0, 0)
+  }, [image, overlay])
 
   function changeZoom(next) {
     const box = frame.current
@@ -97,6 +102,8 @@ function Desk({ image }) {
         }}><Undo2 />撤销</button>
       </div>
     </section>
+    <div className="us-tools">
+    <Segment image={image} show={setOverlay} visible={!!overlay} />
     <section className="card">
       <div className="row"><h2><Ruler />手动量距</h2>
         <button className="quiet" onClick={() => {
@@ -135,6 +142,7 @@ function Desk({ image }) {
         </div>
       </div>
     </section>
+    </div>
   </div>
 }
 
@@ -174,7 +182,7 @@ export default function Ultrasound() {
     <div className="intro">
       <div>
         <h1>超声原图</h1>
-        <p>请使用脱敏图片。仅在浏览器内查看和量距，刷新后清空。</p>
+        <p>请使用脱敏图片。查看和量距在浏览器内完成，自动分割由本机服务处理。</p>
       </div>
       <div className="actions">
         <input ref={input} hidden type="file" aria-label="选择超声图片" accept="image/png,image/jpeg"
@@ -192,7 +200,7 @@ export default function Ultrasound() {
           <ImagePlus /><strong>{busy ? '正在读取…' : '点击选择或将超声原图拖到这里'}</strong>
           <span>PNG / JPG · 单张不超过 16 MiB</span>
         </button>
-        <p>打开后在图上点两次即可量距。无需分割掩膜，默认使用像素。</p>
+        <p>打开后可手动量距、叠加已有掩膜，或使用本机模型生成候选轮廓。</p>
       </section>}
   </div>
 }

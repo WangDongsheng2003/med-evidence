@@ -1,3 +1,12 @@
+.us .workspace {align-items: start}
+.us-tools {display: grid; gap: 16px; min-width: 0}
+.us-seg {padding: 16px 22px; line-height: 1.6; display: grid; gap: 12px}
+.us-seg [role=alert] {color: #aa4319}
+.us-seg .small {font-size: 13px}
+.us-buttons {display: flex; flex-wrap: wrap; gap: 12px}
+.us-buttons .primary, .us-buttons .secondary {flex: 1; padding: 0 10px}
+.us-mask {border-radius: 8px; background: #eaf8f6; color: #205451; padding: 12px}
+.us-mask p {font-size: 13px; margin: 5px 0}
 .us-empty {padding: 24px; text-align: center; color: var(--muted)}
 .us-empty button {
   flex-direction: column; justify-content: center; width: 100%; min-height: 320px; gap: 14px;
