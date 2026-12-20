@@ -71,11 +71,14 @@ export function FeaturePanel({result, visible, spots, toggle, image, active, nex
       </dl>
       <Histogram gray={gray} />
       {visible && spots && bright?.count > 0 &&
-        <SpotPreview image={image} points={bright.points} index={active} next={next} />}
+        <>
+          <p className="small">橙圈标记候选，白圈对应放大图。颜色不代表风险。</p>
+          <SpotPreview image={image} points={bright.points} index={active} next={next} />
+        </>}
       {result.touchesEdge && <p className="us-tip">当前区域触及边缘，特征可能受截断影响。</p>}
       <p className="small">{!bright ? '区域太小，未筛选亮点。' :
         bright.count > bright.limit ? '仅标记峰值最高的 ' + bright.limit + ' 处。' : ''}
-        亮点数量随分割边界变化。仅供定位复核，不能据此判断钙化或风险分级。</p>
+        亮点随分割范围变化，不能据此判断钙化或分级。</p>
       <details>
         <summary>查看计算方法</summary>
         <p>图像高宽比取所选区域外接框的垂直高度除以水平宽度。凸包填充率为区域面积占凸包面积的比例。两者均受所选轮廓影响。</p>

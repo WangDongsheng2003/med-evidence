@@ -5,6 +5,7 @@ import Segment, { useSegment } from './Segment'
 import MaskLayer from './MaskLayer'
 import { GeometryLines, GeometryPanel, useGeometry } from './GeometryPanel'
 import { FeaturePanel, SpotMarkers } from './FeaturePanel'
+import RuleCheck from './RuleCheck'
 import { checkFormat, distance, imagePoint, mmPerPixel } from './calipers'
 import './ultrasound.css'
 
@@ -177,7 +178,8 @@ function Desk({ image }) {
   </div>
 }
 
-export default function Ultrasound() {
+export default function Ultrasound({ catalog, open: openEvidence }) {
+  const [review, setReview] = useState(false)
   const [photo, setPhoto] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -216,6 +218,9 @@ export default function Ultrasound() {
         <p>请使用脱敏图片。查看和量距在浏览器内完成，自动分割由本机服务处理。</p>
       </div>
       <div className="actions">
+        <button className="secondary" aria-expanded={review} onClick={() => setReview(!review)}>
+          {review ? '收起核对' : 'C-TIRADS 核对'}
+        </button>
         <input ref={input} hidden type="file" aria-label="选择超声图片" accept="image/png,image/jpeg"
           onChange={e => {open(e.target.files[0]); e.target.value = ''}} />
         {photo && <button className="secondary" onClick={() => setPhoto(null)}>移除图片</button>}
@@ -225,6 +230,7 @@ export default function Ultrasound() {
       </div>
     </div>
     <Notice text={error && photo ? error + ' 当前仍显示上一张图片。' : error} />
+    <RuleCheck key={'rules-' + (photo?.id || 0)} visible={review} catalog={catalog} open={openEvidence} />
     {photo ? <Desk key={photo.id} image={photo.image} /> :
       <section className="card us-empty">
         <button disabled={busy} onClick={() => input.current.click()}>
