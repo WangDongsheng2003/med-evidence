@@ -41,9 +41,43 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get("/docs")).status_code, 200)
         paths = (await self.client.get("/openapi.json")).json()["paths"]
         self.assertEqual(set(paths), {"/health", "/search", "/evidence/{evidence_id}", "/ask",
-                                      "/reports/import", "/reports/run", "/segment",
+                                      "/reports/import", "/reports/run", "/segment", "/ultrasound/plan",
                                       "/agent", "/sessions/{session}/history", "/measure"})
         self.worker.complete.assert_not_called()
+
+    async def test_image_planning_is_text_only_and_bounded(self):
+        url = "/ultrasound/plan"
+        for body in [{"instruction": "  "}, {"instruction": "a" * 201},
+                     {"instruction": "分割", "image": "ignored"}]:
+            self.assertEqual((await self.client.post(url, json=body)).status_code, 422)
+        result = await self.client.post(url, json={"instruction": "只查指南中微钙化的定义"})
+        self.assertEqual(result.json()["tools"], ["search"])
+        result = await self.client.post(url, json={"instruction": "不要分割，只测量大小"})
+        self.assertTrue(result.json()["requires_mask"])
+        result = await self.client.post(url, json={"instruction": "不要分割，提取灰度特征"})
+        self.assertEqual(result.json()["tools"], ["features"])
+        self.assertTrue(result.json()["requires_mask"])
+        self.worker.complete.assert_not_called()
+        self.worker.complete.return_value = '{"影像任务":"测量和特征","查文献":true}'
+        result = await self.client.post(url, json={"instruction": "测量并提取特征，再查指南"})
+        self.assertEqual(result.json(), {"tools": ["measure","features","search"],
+                                         "selected_by": "model", "requires_mask": False})
+        self.assertEqual(result.headers["cache-control"], "no-store")
+        result = await self.client.post(url, json={"instruction": "提取特征和长径，不查指南"})
+        self.assertNotIn("search", result.json()["tools"])
+
+    async def test_image_invalid_plan_or_model_error(self):
+        for raw in ['{}', 'null', '{"影像任务":"运行命令","查文献":false}',
+                    '{"影像任务":"分割","查文献":1}', '{"影像任务":"分割","查文献":false,"args":{}}',
+                    '{"影像任务":"分割","影像任务":"特征","查文献":false}',
+                    '{"影像任务":"不支持","查文献":true}']:
+            self.worker.complete.return_value = raw
+            response = await self.client.post("/ultrasound/plan", json={"instruction": "测试"})
+            self.assertEqual(response.status_code, 422)
+        self.worker.complete.side_effect = TimeoutError("private")
+        response = await self.client.post("/ultrasound/plan", json={"instruction": "分割"})
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("private", response.text)
 
     async def test_search_and_show(self):
         data = (await self.client.post("/search", json={"question": QUESTION, "k": 1})).json()

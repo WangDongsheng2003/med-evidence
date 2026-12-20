@@ -1,0 +1,26 @@
+.ia {display: flex; margin-bottom: 20px; line-height: 1.6}
+.ia-form, .ia-result {flex: 1; min-width: 0; padding: 18px 22px; display: grid; align-content: start; gap: 12px}
+.ia-form {flex: 1.32}
+.ia-title, .ia-buttons, .ia form {display: flex; align-items: center; gap: 10px; flex-wrap: wrap}
+.ia-title {justify-content: space-between}
+.ia form textarea {flex: 1 1 260px; min-width: 0; line-height: 1.5; resize: vertical}
+.ia form button {flex: 0 1 auto}
+.ia span, .ia p {font-size: 13px; color: #536b7c}
+.ia [role=alert] {color: #9e401f}
+.ia label {display: grid; gap: 5px; font-size: 13px}
+.ia .secondary {height: 34px; padding: 0 12px}
+.ia button[aria-pressed=true] {color: #08615b; background: #e1f6f2; border-color: #75bdb4; opacity: 1}
+.ia-result {background: #f3fbfa; border-left: 1px solid #daeceb; overflow-wrap: anywhere; gap: 8px}
+.ia-result strong {color: #06675f}
+.ia-result ol {padding-left: 20px; margin: 0 0 4px}
+.ia-result li {padding: 3px 0}
+.ia-result button {display: block; min-width: 0; text-align: left; justify-self: start; overflow-wrap: anywhere; white-space: normal}
+@media (max-width: 960px) {
+  .ia {flex-direction: column}
+  .ia-result {border-left: none; border-top: 1px solid #daeceb}
+}
+@media (max-width: 560px) {
+  .ia-form, .ia-result {padding: 15px}
+  .ia form button {flex: 1}
+  .ia .secondary {flex: 1 1 40%}
+}

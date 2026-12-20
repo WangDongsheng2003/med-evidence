@@ -6,6 +6,7 @@ import MaskLayer from './MaskLayer'
 import { GeometryLines, GeometryPanel, useGeometry } from './GeometryPanel'
 import { FeaturePanel, SpotMarkers } from './FeaturePanel'
 import RuleCheck from './RuleCheck'
+import ImageAgent from './ImageAgent'
 import { checkFormat, distance, imagePoint, mmPerPixel } from './calipers'
 import './ultrasound.css'
 
@@ -24,7 +25,7 @@ function Mark({ points, image, label, color }) {
   </g>
 }
 
-function Desk({ image }) {
+function Desk({ image, catalog, openEvidence }) {
   const canvas = useRef()
   const frame = useRef()
   const [zoom, setZoom] = useState(1)
@@ -96,7 +97,9 @@ function Desk({ image }) {
     }
   }
 
-  return <div className="workspace">
+  return <>
+  <ImageAgent editor={editor} geometry={geometry} scale={scale} catalog={catalog} open={openEvidence} />
+  <div className="workspace">
     <section className="card">
       <div className="row">
         <h2><Scan />图像预览</h2>
@@ -176,6 +179,7 @@ function Desk({ image }) {
     </section>
     </div>
   </div>
+  </>
 }
 
 export default function Ultrasound({ catalog, open: openEvidence }) {
@@ -231,13 +235,13 @@ export default function Ultrasound({ catalog, open: openEvidence }) {
     </div>
     <Notice text={error && photo ? error + ' 当前仍显示上一张图片。' : error} />
     <RuleCheck key={'rules-' + (photo?.id || 0)} visible={review} catalog={catalog} open={openEvidence} />
-    {photo ? <Desk key={photo.id} image={photo.image} /> :
+    {photo ? <Desk key={photo.id} image={photo.image} catalog={catalog} openEvidence={openEvidence} /> :
       <section className="card us-empty">
         <button disabled={busy} onClick={() => input.current.click()}>
           <ImagePlus /><strong>{busy ? '正在读取…' : '点击选择或将超声原图拖到这里'}</strong>
           <span>PNG / JPG · 单张不超过 16 MiB</span>
         </button>
-        <p>打开后可手动量距。导入掩膜或使用本机模型分割后，自动测量候选区域。</p>
+        <p>打开后可用影像助手安排分割、测量、特征提取和本地指南检索。</p>
       </section>}
   </div>
 }

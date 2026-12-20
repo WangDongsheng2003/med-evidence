@@ -27,7 +27,7 @@ export async function streamQA(body, key, signal, update) {
   }
 }
 
-export async function request(path, body, method) {
+export async function request(path, body, method, signal) {
   const options =
     body instanceof FormData
       ? { method: 'POST', body }
@@ -38,6 +38,7 @@ export async function request(path, body, method) {
     options.method = method
     options.headers = { ...options.headers, 'X-Med-Evidence': 'local' }
   }
+  if (signal) Object.assign(options, {signal, mode: 'same-origin', redirect: 'error'})
   const response = await fetch(path, options).catch(() => {
     throw new Error('无法连接本地服务，请检查服务是否正在运行。')
   })

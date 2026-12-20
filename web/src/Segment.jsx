@@ -104,7 +104,9 @@ export function useSegment(image, tool, choose) {
         const view = new DataView(buffer)
         const scores = Float32Array.from({length:size * size}, (_, i) => view.getFloat32(i * 4, true))
         if (!scores.every(n => Number.isFinite(n) && n >= 0 && n <= 1)) throw new Error('无效概率图。')
-        reset({scores, box:fit(w, h, size, padded)}, roi)
+        const prediction = {scores, box:fit(w, h, size, padded)}
+        reset(prediction, roi)
+        return prediction
       } else {
         const next = await readMask(file, true)
         if (signal.aborted) return

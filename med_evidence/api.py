@@ -14,9 +14,15 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from . import agent, library, measurement, qa, report_tools, sessions, segmentation
 from .index import search_index
 from .timed_chat import TimedChat
+from .ultrasound_plan import plan_tools
 
 SessionName = Annotated[str, Field(pattern=r"^[\w-]{1,64}$")]
 Page = Annotated[int, Field(ge=1)]
+
+
+class ImageInstruction(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    instruction: str = Field(min_length=1, max_length=200)
 
 
 class ReportInput(BaseModel):
@@ -145,6 +151,17 @@ def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         return JSONResponse(dict(text=text), headers={"Cache-Control": "no-store"})
+
+    @app.post("/ultrasound/plan", summary="仅根据任务文字规划本机影像工具")
+    def plan_image(body: ImageInstruction):
+        try:
+            with model_slot():
+                plan = plan_tools(body.instruction, worker.complete)
+        except (TimeoutError, ConnectionError, qa.GenerationError, qa.ModelUnavailable) as exc:
+            raise HTTPException(503, "本地模型暂不可用，可手动选工具。") from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return JSONResponse(plan, headers={"Cache-Control": "no-store"})
 
     @app.post("/reports/run", summary="提取结节、核对报告字段或对比已确认的记录")
     def run_report(body: ReportInput):
