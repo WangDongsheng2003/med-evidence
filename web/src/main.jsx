@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ScanLine, MessagesSquare, BookOpenText, CircleHelp, ShieldCheck, Files, ClipboardList } from 'lucide-react'
+import { ScanLine, MessagesSquare, BookOpenText, CircleHelp, ShieldCheck, Files, ClipboardList, ImagePlus } from 'lucide-react'
 import Documents from './Documents'
 import Benchmark from './Benchmark'
 import { Chat, Library } from './Knowledge'
 import Measure from './Measure'
+import Ultrasound from './Ultrasound'
 import Reports from './Reports'
 import { Modal, Evidence } from './shared'
 import { request } from './client'
@@ -13,6 +14,7 @@ import './documents.css'
 
 const pages = [
   ['measure', '影像测量', ScanLine, Measure],
+  ['ultrasound', '超声原图', ImagePlus, Ultrasound],
   ['reports', '报告工具', ClipboardList, Reports],
   ['chat', '智能问答', MessagesSquare, Chat],
   ['library', '知识检索', BookOpenText, Library],
@@ -149,6 +151,8 @@ function App() {
             PNG，黑色为背景，白色为前景。预览中以青色标出前景，拖动可平移，点击百分比可复位。仅使用合成资料。
           </p>
           <p>请按源图像核对尺寸。行、列间距都填入后才换算面积。点击「查阅手册依据」核对当前规则。</p>
+          <h3>超声原图</h3>
+          <p>选择脱敏 PNG 或 JPG，在同一画面点两下量距。默认只显示像素。仅在确认图像等比例且参考线的实际长度已知时使用标定。关闭或刷新页面会清空图片和标记。</p>
           <h3>报告工具</h3>
           <p>粘贴脱敏中文报告或导入文字版 PDF、TXT，每行保留一个结节。可核对位置、尺寸、成分、回声、边界和形态是否提取完整。复查时请逐条确认两次记录是否对应。刷新后清空，导出文件包含原文。</p>
           <h3>智能问答与知识检索</h3>

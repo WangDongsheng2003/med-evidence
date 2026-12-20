@@ -21,6 +21,7 @@ docker compose up -d --build --wait
 3. **制造一次不一致。** 把源图像高宽改为 64，保留间距。像素数仍为 100，面积换算暂停。模型不参与数值计算。
 
 4. **整理两次超声报告。** 打开[报告工具](http://127.0.0.1:8023/#reports)，载入两份合成示例，点击「复查对比」。按位置核对原文并确认配对，再导出 CSV 或 JSON。详见[报告工具使用说明](docs/guide.md#超声报告工具)。
+5. **查看超声原图。** 打开[超声原图](http://127.0.0.1:8023/#ultrasound)，选择脱敏 PNG 或 JPG，依次点击起点、终点量距。默认只显示像素，图片仅在浏览器本地读取。详见[手动量距](docs/guide.md#超声原图量距)。
 
 <details>
 <summary>查看掩膜测量和原文回读截图</summary>
@@ -83,4 +84,4 @@ flowchart LR
 | FastAPI、SSE 与 React | [api.py](med_evidence/api.py) · [streaming.py](med_evidence/streaming.py) · [工作台](web/src/main.jsx) |
 | 评测、分组与部署检查 | [experiment.py](med_evidence/experiment.py) · [holdout.py](med_evidence/holdout.py) · [check.py](deploy/check.py) |
 
-**使用范围**　单用户研究演示，默认仅在本机访问。支持文本型 PDF 和已生成的二维二值 PNG 掩膜，未提供 OCR、自动分割或临床诊断。文献、模型、个人会话及原始评测报告均不随仓库发布。启用可选云端问答前，请检查将要发送的内容。
+**使用范围**　单用户研究演示，默认仅在本机访问。支持文本型 PDF、PNG/JPG 原图量距和已生成的二维二值 PNG 掩膜，未提供 OCR、自动分割或临床诊断。文献、模型、个人会话及原始评测报告均不随仓库发布。启用可选云端问答前，请检查将要发送的内容。

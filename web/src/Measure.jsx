@@ -185,6 +185,7 @@ export default function Measure({ open }) {
         <div>
           <h1>影像测量</h1>
           <p>上传二值掩膜，计算前景面积并核对手册依据。</p>
+          <a href="#ultrasound" className="link">有普通 PNG 或 JPG？打开超声原图 <ChevronRight /></a>
         </div>
         <div className="actions">
           <button className="secondary" disabled={!!busy} onClick={() => load()}>

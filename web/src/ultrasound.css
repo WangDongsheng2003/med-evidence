@@ -1,0 +1,32 @@
+.us-empty {padding: 24px; text-align: center; color: var(--muted)}
+.us-empty button {
+  flex-direction: column; justify-content: center; width: 100%; min-height: 320px; gap: 14px;
+  border: 2px dashed #a2ccc8; border-radius: 12px; background: #f5fbfa;
+}
+.us-empty button:hover {background: #ecf8f6; border-color: var(--teal)}
+.us-empty svg {width: 40px; height: 40px; color: var(--teal)}
+.us-empty strong {font-size: 18px; color: #173e47}
+.us-empty p {margin-top: 20px; line-height: 1.7}
+.us-frame {overflow: auto; max-height: 65vh; background: #08121a}
+.us-plane {position: relative; cursor: crosshair; user-select: none}
+.us-plane canvas {display: block; width: 100%}
+.us-plane svg {position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none}
+.us-bar, .us-reading {display: flex; align-items: center; gap: 14px; padding: 10px 0}
+.us-bar {justify-content: center}
+.us-bar button, .us-reading button {padding: 7px; border-radius: 6px; color: #335664}
+.us-bar button:hover, .us-reading button:hover {background: #edf6f6}
+.us-panel {padding: 20px 24px; line-height: 1.65}
+.us-panel .segmented button {flex: 1; padding: 0 6px}
+.us-panel p {margin-top: 14px}
+.us-panel [role=status] {color: #066e69; font-weight: 600}
+.us-panel h3 {margin: 22px 0 8px; border-top: 1px solid var(--line); padding-top: 18px; font-size: 15px}
+.us-reading {border-bottom: 1px solid var(--line); flex-wrap: wrap; font-variant-numeric: tabular-nums}
+.us-reading b {border-radius: 6px; color: #066e69; background: #dcf7f3; padding: 1px 8px}
+.us-reading button {margin-left: auto}
+.us-scale {padding: 14px; background: #fff8ea; border-radius: 8px; margin-top: 12px}
+.us-scale input {display: block; width: 100%; margin: 8px 0}
+@media (max-width: 800px) {
+  .us .workspace {grid-template-columns: minmax(0, 1fr)}
+  .us-panel, .us-empty {padding: 14px}
+  .us-empty button {min-height: 230px}
+}
