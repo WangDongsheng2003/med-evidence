@@ -28,7 +28,7 @@ function Mark({ points, image, label, color }) {
 
 function Desk({ photo, catalog, narrow }) {
   const {image, file, version} = photo
-  const saved = version?.data
+  const saved = photo.data
   const draftRef = useRef(null)
   const canvas = useRef()
   const frame = useRef()
@@ -237,7 +237,7 @@ export default function Ultrasound({ catalog, narrow, resume, consumeResume }) {
         image.close()
         throw new Error('保存的原图尺寸与记录不一致，已停止恢复。')
       }
-      setPhoto({ image, file, version:saved, id: ++version.current })
+      setPhoto({ image, file, data:saved?.data, version:saved?.temporary ? null : saved, id: ++version.current })
     } catch (err) {
       setError(err.message)
     } finally {

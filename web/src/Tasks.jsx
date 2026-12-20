@@ -5,6 +5,7 @@ import { deleteTask, listTasks, readVersion, saveVersion, selectVersion } from '
 import './tasks.css'
 
 const kinds = {
+  assistant: ['助手记录', MessagesSquare, '任务文字、工具执行状态、文字结果和引用编号，不含附件与轮廓。影像可另在超声原图保存'],
   chat: ['文献问答', MessagesSquare, '当前会话最近 20 轮或最近一次单次问答、引用编号和检索范围'],
   library: ['知识检索', BookOpenText, '检索词、检索范围和当前命中片段'],
   ultrasound: ['超声分析', Image, '原图文件、选区、分割和手工修正、量距、标定及已有观察草稿'],
@@ -136,7 +137,7 @@ export function Tasks({close, open, resume}) {
         <p className="small">仅显示主动保存在此浏览器的任务。删除不会清除已打开的内容、原始文件或服务端问答会话。</p>
         {!tasks && !error && <p>正在读取…</p>}
         {tasks?.length === 0 && <div className="empty"><Archive />暂无保存的任务
-          <p>在智能问答、知识检索或超声原图中点击「保存任务」。</p></div>}
+          <p>在助手、智能问答、知识检索或超声原图中点击「保存任务」。</p></div>}
         {tasks?.map(task => {
           const [label, Icon] = kinds[task.kind]
           return <details key={task.id}>

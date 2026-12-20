@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ScanLine, MessagesSquare, BookOpenText, CircleHelp, ShieldCheck, Files, ClipboardList, ImagePlus, History } from 'lucide-react'
+import { ScanLine, MessagesSquare, BookOpenText, CircleHelp, ShieldCheck, Files, ClipboardList, ImagePlus, History, Bot } from 'lucide-react'
 import Documents from './Documents'
 import Benchmark from './Benchmark'
 import { Chat, Library } from './Knowledge'
@@ -10,10 +10,13 @@ import Reports from './Reports'
 import { Modal, Evidence } from './shared'
 import { request } from './client'
 import { Tasks } from './Tasks'
+import Assistant from './Assistant'
+import './assistant.css'
 import './style.css'
 import './documents.css'
 
 const pages = [
+  ['assistant', '助手', Bot, Assistant],
   ['measure', '影像测量', ScanLine, Measure],
   ['ultrasound', '超声原图', ImagePlus, Ultrasound],
   ['reports', '报告工具', ClipboardList, Reports],
@@ -142,6 +145,7 @@ function App() {
             visited.includes(key) && (
               <div key={key} hidden={page !== key}>
                 <Component open={setId} managed={managed} catalog={catalog} refresh={refresh} localModel={health?.model_present}
+                  inspectImage={data => {setResume({data,temporary:true}); location.hash='ultrasound'}}
                   resume={key === 'ultrasound' ? resume : null} consumeResume={() => setResume(null)}
                   catalogError={catalogError} scope={scope} setScope={setScope} narrow={narrow}
                   imageSearch={key === 'library' && imageSearch?.scope === scope ? imageSearch : null}
@@ -162,6 +166,8 @@ function App() {
       {id && <Evidence id={id} close={() => setId('')} />}
       {help && (
         <Modal title="使用指南" close={() => setHelp(false)}>
+          <h3>智能助手</h3>
+          <p>点「助手」直接向本地知识库提问，或添加脱敏资料，核对资料类型与计划后执行。通用图片用于看图。只有选择甲状腺超声时才能调用专科分割和测量。工具结果需人工复核。</p>
           <h3>任务历史</h3>
           <p>在智能问答、知识检索或超声原图点「保存任务」。从右上方「任务历史」回看回答、核对引用或继续编辑影像。记录仅留在当前浏览器和站点，清理站点数据会丢失，请单独备份重要资料。</p>
           <h3>影像测量</h3>

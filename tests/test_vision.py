@@ -58,6 +58,15 @@ class VisionTests(IsolatedAsyncioTestCase):
         self.assertIn("23.0", text["text"])
         self.assertNotIn(".pdf", text["text"])
 
+    async def test_generated_dimensions_do_not_replace_tool_readings(self):
+        for content in ("面积约1.21平方厘米", "十二毫米", "6.2 **cm**", "５㎜", "200 px²", "0.02 m"):
+            self.exchange.side_effect = READY + [{"choices": [
+                {"message": {"content": content}, "finish_reason": "stop"}]}]
+            result = await self.ask()
+            self.assertIn("已拦截", result.json()["answer"])
+            self.assertNotIn(content, result.json()["answer"])
+        self.assertEqual(vision.observation("中央比周围暗。"), "中央比周围暗。")
+
     async def test_invalid_images_never_forwarded(self):
         result = await self.client.post("/vision/ask", json=INPUT)
         self.assertEqual(result.status_code, 403)
