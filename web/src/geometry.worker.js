@@ -1,6 +1,6 @@
 import { measureRegion } from './geometry'
 
 self.onmessage = ({data}) => {
-  const {pixels, width, height, region, anchor} = data
-  self.postMessage(measureRegion(pixels, width, height, region, anchor))
+  const {pixels, width, height, region, anchor, gray} = data
+  self.postMessage(measureRegion(pixels, width, height, region, anchor, gray))
 }

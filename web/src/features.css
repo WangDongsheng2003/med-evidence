@@ -1,0 +1,18 @@
+.us-feature-body {padding: 16px 20px; display: grid; gap: 12px; line-height: 1.55; font-size: 13px}
+.us-feature-body .us-metrics {margin: 0; grid-template-columns: repeat(3,minmax(0,1fr))}
+.us-feature-body .us-metrics > div {padding: 8px 10px}
+.us-feature-body .us-metrics dd {font-size: 17px}
+.us-feature-body details, .us-hist-scale, .us-hist-title span {color: var(--muted)}
+.us-feature-body summary {color: var(--teal); cursor: pointer}
+.us-feature-body details p {margin-top: 8px}
+.us-preview-spot {display: flex; gap: 14px; align-items: center; flex-wrap: wrap; padding: 10px; background: #f4f8f9; border-radius: 8px}
+.us-preview-spot canvas {width: 96px; height: 96px; image-rendering: pixelated; background: #122431; border-radius: 6px}
+.us-preview-spot button {margin-top: 6px}
+.us-features .us-feature-body .us-metrics dt::before {content: none}
+.us-hist-title, .us-hist-scale {display:flex; justify-content:space-between; align-items:center}
+.us-hist-scale {font-size: 12px}
+.us-histogram svg {display: block; width: 100%; height: 54px; margin: 3px 0; border-bottom: 1px solid var(--line); background: repeating-linear-gradient(to bottom, #f0f4f6 0 1px, transparent 1px 18px)}
+@media (max-width: 410px), (min-width: 801px) and (max-width: 960px) {
+  .us-feature-body {padding: 12px}
+  .us-feature-body .us-metrics {grid-template-columns: repeat(2,minmax(0,1fr))}
+}

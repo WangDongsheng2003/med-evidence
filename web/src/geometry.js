@@ -1,3 +1,5 @@
+import { extractFeatures } from './imageFeatures.js'
+
 // Pixel (x,y) occupies [x,x+1] × [y,y+1]. Traverse grid boundaries
 // from the centroid, stopping at the first exit from the selected region.
 function ray(data, width, height, center, dx, dy) {
@@ -31,7 +33,7 @@ function axes(data, width, height, center, angle) {
 
 // Four-connected components. Keep one reusable queue instead of collecting
 // every component or constructing a JS object for each foreground pixel.
-export function measureRegion(pixels, width, height, roi, anchor = null) {
+export function measureRegion(pixels, width, height, roi, anchor = null, gray = null) {
   const data = new Uint8Array(pixels.length)
   for (let y = roi.y; y < roi.y + roi.h; y++) {
     const offset = y * width + roi.x
@@ -105,7 +107,10 @@ export function measureRegion(pixels, width, height, roi, anchor = null) {
   const angle = Math.hypot(xx-yy, 2*xy) <= 1e-10 * (xx+yy) ? 0 : Math.atan2(2*xy, xx-yy) / 2
   const lines = area < 3 ? null : axes(data, width, height, center, angle)
   const touchesEdge = left === roi.x || top === roi.y || right === roi.x+roi.w || bottom === roi.y+roi.h
-  return {...summary, area, perimeter, center, touchesEdge, lines, bounds:{left, right, top, bottom},
+  const bounds = {left, right, top, bottom}
+  const features = gray?.length === pixels.length
+    ? extractFeatures(data, gray, width, roi, queue, area, bounds) : null
+  return {...summary, area, perimeter, center, touchesEdge, lines, bounds, features,
     ratio: lines ? lines[0].length / lines[1].length : null,
     circularity: 4 * Math.PI * area / (perimeter * perimeter)}
 }

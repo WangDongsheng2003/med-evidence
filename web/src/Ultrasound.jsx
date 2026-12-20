@@ -4,6 +4,7 @@ import { Notice } from './shared'
 import Segment, { useSegment } from './Segment'
 import MaskLayer from './MaskLayer'
 import { GeometryLines, GeometryPanel, useGeometry } from './GeometryPanel'
+import { FeaturePanel, SpotMarkers } from './FeaturePanel'
 import { checkFormat, distance, imagePoint, mmPerPixel } from './calipers'
 import './ultrasound.css'
 
@@ -35,7 +36,10 @@ function Desk({ image }) {
   const [warning, setWarning] = useState('')
   const editor = useSegment(image, tool, choose)
   const scale = mmPerPixel(reference, length)
-  const geometry = useGeometry(editor)
+  const geometry = useGeometry(editor, canvas)
+  const [spots, setSpots] = useState(false)
+  const [spot, setSpot] = useState(null)
+  const active = spot?.result === geometry ? spot.index : 0
   const [hidden, setHidden] = useState(false)
 
   useLayoutEffect(() => {
@@ -104,6 +108,7 @@ function Desk({ image }) {
             style={{display:editor.result && editor.visible ? 'block' : 'none'}} aria-hidden="true" />
           <svg aria-hidden="true">
             {editor.visible && !hidden && <GeometryLines result={geometry} image={image} />}
+            {editor.visible && spots && <SpotMarkers image={image} active={active} bright={geometry?.features?.bright} />}
             {lines.map((pair, i) => <Mark key={i} image={image} points={pair} label={i + 1} color="#43ffe0" />)}
             {reference && <Mark image={image} points={reference} label="尺" color="#ffd070" />}
             {start && <Mark image={image} points={[start]} label={calibrating ? '尺' : lines.length + 1}
@@ -127,6 +132,9 @@ function Desk({ image }) {
     </section>
     <div className="us-tools">
     <Segment editor={editor} />
+    {geometry?.features && <FeaturePanel result={geometry} image={image} visible={editor.visible}
+      spots={spots} toggle={() => {setSpot(null); setSpots(!spots)}} active={active}
+      next={() => setSpot({result:geometry, index:(active+1) % geometry.features.bright.points.length})} />}
     <section className="card">
       <div className="row"><h2><Ruler />手动量距</h2>
         <button className="quiet" onClick={() => {

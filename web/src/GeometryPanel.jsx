@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { grayscale } from './imageFeatures'
 import { Download, ScanLine } from 'lucide-react'
 import { dimensions } from './geometry'
 
-export function useGeometry({pixels, width, height, region, anchor}) {
+export function useGeometry({pixels, width, height, region, anchor}, canvas) {
   const [last, setLast] = useState(null)
+  const gray = useRef(null)
   useEffect(() => {
     if (!pixels) {
       setLast(null)
@@ -18,11 +20,16 @@ export function useGeometry({pixels, width, height, region, anchor}) {
         worker = new Worker(new URL('./geometry.worker.js', import.meta.url), {type:'module'})
         worker.onmessage = ev => {worker.terminate(); finish(ev.data)}
         worker.onerror = fail
-        worker.postMessage({pixels, width, height, region, anchor})
+        // Desk remounts for every new image. The base canvas never contains annotations.
+        if (!gray.current) {
+          const ctx = canvas.current.getContext('2d')
+          gray.current = grayscale(ctx.getImageData(0, 0, width, height).data)
+        }
+        worker.postMessage({pixels, width, height, region, anchor, gray:gray.current})
       } catch {fail()}
     }, 90)
     return () => {clearTimeout(timer); worker?.terminate()}
-  }, [pixels, width, height, region, anchor])
+  }, [pixels, width, height, region, anchor, canvas])
   return pixels && last?.pixels === pixels && last.anchor === anchor ? last.result : null
 }
 
@@ -65,13 +72,22 @@ export function GeometryPanel({editor:e, result:r, scale, reference, hidden, tog
   const mm = dimensions(r, scale)
   const picking = e.tool === 'pick'
   function download() {
+    const {features, ...geometry} = r
     const data = {
       image_px: {width:e.width, height:e.height}, roi_px:e.region,
       source:e.result.scores ? 'model' : 'import', threshold:e.result.scores ? e.threshold / 100 : null,
       padded:e.result.scores ? e.padded : null, edits:e.strokes.length,
       selection:e.anchor || 'largest', connectivity:4,
       method:'centroid chords on principal axes, exposed pixel edges including holes',
-      geometry_px:r, calibration:mm ? {points_px:reference, mm_per_pixel:scale} : null,
+      geometry_px:geometry, calibration:mm ? {points_px:reference, mm_per_pixel:scale} : null,
+      image_features:features,
+      feature_method:{
+        version:1, gray_range:[0,255], histogram_bin_width:8,
+        height_width_ratio:'image-aligned bounding box height / width',
+        solidity:'foreground area / convex hull of pixel cells',
+        edge:'mean absolute intensity difference across the boundary, 5 px apart',
+        bright:'8-connected interior groups at or above max(180, ceil(mean + 2.5 * sd)), research only',
+      },
       dimensions_mm:mm,
     }
     const link = document.createElement('a')
