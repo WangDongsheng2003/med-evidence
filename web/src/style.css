@@ -122,7 +122,7 @@ nav a[aria-current] {
 nav a[aria-current]:after {
   content: '';
   position: absolute;
-  bottom: -1px;
+  bottom: 0;
   left: 0;
   right: 0;
   height: 3px;

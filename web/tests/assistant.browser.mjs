@@ -18,6 +18,12 @@ try {
     const json = value => route.fulfill({json:value})
     if (pathname === '/health') return json({managed:true,benchmark:true})
     if (pathname === '/documents') return json({documents:[]})
+    if (pathname === '/assistant/next') {
+      const {approved,observations} = req.postDataJSON()
+      const done = new Set(observations.map(o=>o.name))
+      const refine = observations.some(o=>o.name==='search' && o.state==='empty') && !done.has('refine')
+      return json({action:'call',name:refine ? 'refine' : approved.find(id=>!done.has(id)),via:'model'})
+    }
     if (req.method() === 'POST') calls.push(pathname)
     if (pathname === '/reports/import') return json({text:'示例\n面积数据以原图为准。'})
     if (pathname === '/segment') {
@@ -69,7 +75,7 @@ try {
   await click('重试未完成步骤')
   await page.getByText(/未检索到相关原文/).waitFor()
   await submit('再测量大小')
-  assert.deepEqual(calls,['/reports/import','/vision/ask','/vision/ask','/segment','/search','/search'])
+  assert.deepEqual(calls,['/reports/import','/vision/ask','/vision/ask','/segment','/search','/search','/search'])
   for (const width of [360,820,1280,1440]) {
     await page.setViewportSize({width,height:850})
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))

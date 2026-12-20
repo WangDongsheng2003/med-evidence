@@ -7,6 +7,8 @@ export const tools = Object.freeze({
   segment: {label:'分割候选区域', kinds:['thyroid']},
   measure: {label:'测量与特征', kinds:['thyroid'], needs:['segment']},
   search: {label:'检索知识库', kinds:['none','document','report','image','thyroid']},
+  refine: {label:'补查原文', kinds:['none','document','report','image','thyroid'], needs:['search']},
+  draft: {label:'观察草稿', kinds:['thyroid'], needs:['measure']},
   vision: {label:'看图问答', kinds:['image','thyroid']},
 })
 
@@ -27,6 +29,7 @@ export function orderSteps(kind, targets) {
 export function planTask(kind, question, cached = {}, suggested = null) {
   const q = question.replace(/\s/g,'')
   if (!q) return []
+  if (/sk-[a-z0-9_-]{12,}/i.test(q)) throw new Error('请勿在问题中填写密钥。')
   if (/确诊|良恶性|诊断一下|开药|治疗方案|判断.*恶性|自动分级/.test(q))
     throw new Error('仅支持资料整理、影像观察和原文核对。请改为描述或检索任务。')
   const noSearch = /(?:别|不要|不用|无需|不必|不)(?:再)?(?:查|搜|检索|参考|找)/.test(q)
@@ -36,7 +39,7 @@ export function planTask(kind, question, cached = {}, suggested = null) {
   const measure = /测量|量一下|测一下|量一量|多大|大小|面积|长短径|提取.*特征|灰度均值/.test(q)
     && !/(?:不要|不用|无需|不必|不)测/.test(q)
   const segment = !noMask && /分割|勾画/.test(q)
-  const describe = /描述|看图|解释|画面|观察|图中|分析|解读|总结/.test(q)
+  const describe = /描述|看图|解释|画面|观察(?!草稿|记录)|图中|分析|解读|总结/.test(q)
   if (onlySearch) return ['search']
   if (/^(不要|不用|无需|不必|别|不)(再|重新|自动)?分割[。！]?$/.test(q))
     throw new Error('未安排分割。请补充需要执行的任务。')
@@ -52,6 +55,9 @@ export function planTask(kind, question, cached = {}, suggested = null) {
     const searchLibrary = lookup && (!/附件|原句|文中/.test(q) || /知识库|相关指南|相关文献/.test(q))
     return orderSteps(kind, [kind === 'report' ? 'report' : 'passages', ...(searchLibrary ? ['search'] : [])])
   }
+  const draft = /草稿|观察记录|(?:生成|撰写|整理|输出|写一份|出一份).{0,8}报告/.test(q) &&
+    !/(?:不要|不必|不用|无需|别)(?:生成|写|出)?(?:报告|草稿|观察记录)/.test(q)
+  if (draft && kind !== 'thyroid') throw new Error('观察草稿需要甲状腺超声图和有效的测量结果。')
   const targets = []
   if (suggested) {
     if (kind !== 'thyroid' || !Array.isArray(suggested.tools) || !suggested.tools.length ||
@@ -63,11 +69,12 @@ export function planTask(kind, question, cached = {}, suggested = null) {
     if (kind !== 'thyroid') throw new Error('通用看图不提供测量。仅在确认是甲状腺超声时，才可切换资料类型并分割。')
     targets.push(measure ? 'measure' : 'segment')
   }
+  if (draft) targets.push('draft')
   if ((noMask || suggested?.requires_mask) && targets.length && !cached.segment)
     throw new Error('测量需要已有掩膜。请在「超声原图」导入对应掩膜或允许分割。')
   if (lookup || (!noSearch && suggested?.tools.includes('search'))) targets.push('search')
   if ((!targets.length || describe) && !/(?:不要|无需|不用|不)看图/.test(q)) targets.push('vision')
-  return orderSteps(kind, targets)
+  return orderSteps(kind, [...targets.filter(t => t !== 'draft'), ...(draft ? ['draft'] : [])])
 }
 
 export function answerText(answer) {
@@ -79,33 +86,59 @@ export function answerText(answer) {
   return answer
 }
 
-// Results stay scoped to a single attachment. Retry only failed or skipped steps.
-export async function executePlan({kind, steps, run, signal, update, previous = {}}) {
-  const ordered = orderSteps(kind, steps)
-  const values = {}
-  const errors = {}
-  for (const id of ordered) {
+// The browser applies a second allowlist before touching any file or model.
+export async function executePlan({kind, question, steps, run, signal, update, previous = {}, decide}) {
+  const approved = orderSteps(kind, steps.filter(k => k !== 'refine'))
+  const values = {}, errors = {}, observations = []
+  const pending = new Set(approved)
+  const result = (id, state, value, error, via) => {
+    if (value) values[id] = value
+    else errors[id] = error
+    pending.delete(id)
+    const empty = value?.hits?.length === 0
+    if (id === 'search' && empty) pending.add('refine')
+    observations.push({name:id, state:value ? (empty ? 'empty' : 'ok') : state === '跳过' ? 'skipped' : 'failed',
+      count:value?.hits?.length, clipped:!!value?.facts?.touches_edge})
+    update(id,state,value,error,via)
+  }
+  while (pending.size) {
     signal.throwIfAborted()
-    if (Object.hasOwn(previous, id)) {
-      values[id] = previous[id]
-      update(id, '复用', values[id])
+    const blocked = [...pending].find(id => tools[id].needs?.some(dep => errors[dep]))
+    if (blocked) {
+      result(blocked,'跳过',null,'前置步骤未完成','guard')
       continue
     }
-    if (tools[id].needs?.some(dep => !Object.hasOwn(values, dep))) {
-      errors[id] = '前置步骤未完成'
-      update(id, '跳过', null, errors[id])
+    const ready = [...pending].filter(id => (tools[id].needs || []).every(dep => values[dep]) &&
+      (id !== 'draft' || pending.size === 1) &&
+      (id !== 'vision' || (!pending.has('measure') && !pending.has('segment'))))
+    if (!ready.length) throw new Error('工具依赖不完整，请重新输入任务。')
+    const reused = ready.find(id => previous[id])
+    if (reused) {
+      result(reused,'复用',previous[reused],null,'cache')
       continue
     }
-    update(id, '执行中')
+    let id = pending.has('refine') ? 'refine' : ready[0]
+    let via = 'rule'
+    if (decide && (approved.length > 1 || pending.has('refine'))) {
+      via = 'fallback'
+      try {
+        const call = await decide({kind,question,approved,observations})
+        if (call?.action === 'call' && ready.includes(call.name) &&
+            (!pending.has('refine') || call.name === 'refine')) {
+          id = call.name
+          via = call.via
+        }
+      } catch { /* Local server unavailable: keep only already approved actions. */ }
+    }
+    signal.throwIfAborted()
+    update(id,'执行中',null,null,via)
     try {
-      const value = await run(id, values)
+      const value = await run(id,values)
       signal.throwIfAborted()
-      values[id] = value
-      update(id, '完成', value)
+      result(id,'完成',value,null,via)
     } catch (err) {
       signal.throwIfAborted()
-      errors[id] = err.message || '执行失败'
-      update(id, '失败', null, errors[id])
+      result(id,'失败',null,err.message || '执行失败',via)
     }
   }
   return {values, errors}

@@ -44,9 +44,9 @@ class Unavailable(Exception):
     pass
 
 
-def _exchange(path, payload=None):
+def _exchange(path, payload=None, *, timeout=None):
     # No redirects, proxies, configurable URLs or file references.
-    conn = HTTPConnection("127.0.0.1", 8036, timeout=150 if payload else 2)
+    conn = HTTPConnection("127.0.0.1", 8036, timeout=timeout or (150 if payload else 2))
     try:
         body = json.dumps(payload, ensure_ascii=False).encode() if payload else None
         conn.request("POST" if body else "GET", path, body, {"Content-Type": "application/json"})

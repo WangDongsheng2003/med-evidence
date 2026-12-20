@@ -65,3 +65,18 @@ test('cancelling a pending step discards late results and prevents subsequent ca
   {name:'AbortError'})
   assert.deepEqual(updates,[['segment','执行中']])
 })
+
+test('report depends on measurements and re-plans a single empty search before drafting',async () => {
+  const steps = planTask('thyroid','查找指南并生成观察草稿')
+  assert.deepEqual(steps,['search','segment','measure','draft'])
+  const order = []
+  await executePlan({kind:'thyroid',steps,signal:new AbortController().signal,update:()=>{},
+    decide:async () => ({action:'call',name:'draft'}),
+    run:async id => {
+      order.push(id)
+      return id==='search' || id==='refine' ? {hits:[]} : {message:'ok'}
+    }})
+  assert.deepEqual(order,['search','refine','segment','measure','draft'])
+  assert.throws(()=>planTask('image','帮我生成报告'),/甲状腺/)
+  assert.throws(()=>planTask('thyroid','不要分割，生成草稿'),/掩膜/)
+})

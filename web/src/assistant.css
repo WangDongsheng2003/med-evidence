@@ -29,20 +29,52 @@
 .assistant-actions {margin-top:10px; flex-wrap:wrap}
 .assistant-actions button:last-child {margin-left:auto}
 .assistant-plan {font-size:13px; color:#486575; line-height:1.7; margin-top:8px}
-@media (min-width:801px) {
-  .top:has([href="#assistant"]) {gap:16px}
-  .top:has([href="#assistant"]) nav {gap:15px; overflow-x:auto; min-width:0}
-  .top:has([href="#assistant"]) nav a {font-size:14px}
-  .top .topTools {flex-shrink:0}
-}
-@media (min-width:801px) and (max-width:1440px) {
-  .top:has([href="#assistant"]) .status {display:none}
+.top nav[aria-label] {gap:clamp(12px,3vw,40px); overflow:visible}
+.top nav button {font-weight:500; font-size:15px; color:#526575; white-space:nowrap}
+.top nav button:hover {color:var(--teal)}
+.return-agent {margin-top:22px; width:fit-content}
+.resource-tabs.segmented {width:fit-content; margin-top:20px}
+.resource-tabs a {padding:8px 16px; border-radius:8px; color:var(--muted)}
+.resource-tabs a[aria-current] {background:white; color:var(--teal);font-weight:600}
+.agent-extra a {display:grid; gap:6px; padding:16px 0; color:var(--teal); font-weight:600; border-bottom:1px solid var(--line)}
+.agent-extra span,.agent-log {color:var(--muted); font-size:13px; font-weight:400}
+.agent-log {line-height:1.8; margin:8px 0}
+.agent-log summary {cursor:pointer; width:fit-content}
+.draft-review {margin-top:10px}
+.draft-review label {display:block; margin-top:8px}
+.draft-review input {width:auto; margin-right:8px}
+.assistant-answer {margin:12px 0; overflow-wrap:anywhere}
+.assistant .actions {flex-wrap:wrap}
+.assistant .task-save {white-space:nowrap}
+.assistant .intro {flex-wrap:wrap}
+.assistant .intro .task-save {margin:0}
+.assistant .assistant-list .empty {gap:14px}
+.assistant .assistant-list .empty>svg {width:56px;height:56px;padding:11px;border-radius:16px;background:#e5f5f1;margin:0}
+.assistant .assistant-list .empty h2 {font-size:23px}
+.assistant .assistant-list .empty p {color:var(--muted)}
+.assistant .assistant-list .examples button {font-weight:500;white-space:normal;text-align:left;height:auto;padding:10px 14px}
+.assistant .assistant-list .examples button:hover {background:#f0faf8}
+.assistant .assistant-actions button {white-space:nowrap}
+@media(max-width:800px) {
+  .top nav[aria-label] {justify-content:space-between}
+  .top nav button {font-size:13px;gap:5px}
 }
 @media (max-width:560px) {
+  .assistant .assistant-list {height:clamp(280px,39dvh,420px)}
+  .assistant .assistant-list .empty {gap:10px}
+  .assistant .assistant-list .empty>svg {width:42px;height:42px;padding:8px}
+  .assistant .assistant-list .empty h2 {font-size:20px}
+  .assistant .intro {padding:16px 0 12px}
+  .assistant .intro .actions {gap:14px}
+  .assistant .intro .actions .secondary {height:34px; padding-inline:10px}
   .assistant-controls,.assistant-list {padding:12px}
   .assistant-actions {gap:8px}
   .assistant-step {padding:10px}
   .assistant-actions button {font-size:12px}
+  .assistant .intro {align-items:flex-start}
+  .assistant .actions button {flex:none}
+  .assistant .assistant-actions .primary {padding:0 12px}
+  .assistant .assistant-actions .quiet {gap:4px}
   .assistant-file {flex-wrap:wrap; gap:8px}
   .assistant-file canvas {max-width:64px}
   .assistant-file div {min-width:96px}

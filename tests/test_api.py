@@ -44,8 +44,19 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(paths), {"/health", "/search", "/evidence/{evidence_id}", "/ask",
                                       "/reports/import", "/reports/run", "/segment", "/ultrasound/plan",
                                       "/agent", "/sessions/{session}/history", "/measure", "/ultrasound/draft",
-                                      "/vision", "/vision/ask"})
+                                      "/vision", "/vision/ask", "/assistant/next"})
         self.worker.complete.assert_not_called()
+
+    async def test_next_action_rejects_unapproved_inputs(self):
+        body = dict(kind="image", question="观察图像", approved=["vision"])
+        response = await self.client.post("/assistant/next", json=body)
+        self.assertEqual(response.status_code, 403)
+        for change in ({"approved": ["measure"]}, {"extra": "secret"},
+                       {"observations": [{"name": "vision", "state": "ok", "text": "secret"}]}):
+            response = await self.client.post("/assistant/next", json={**body, **change},
+                                              headers={"X-Med-Evidence": "local"})
+            self.assertEqual(response.status_code, 422)
+            self.assertNotIn("secret", response.text)
 
     async def test_image_draft_only_accepts_current_values(self):
         url = "/ultrasound/draft"

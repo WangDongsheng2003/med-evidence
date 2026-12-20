@@ -70,10 +70,11 @@ export function SaveTask({kind, initial, disabled, snapshot}) {
   </>
 }
 
-function Reading({task, open}) {
+function Reading({task, open, follow}) {
   const {data, title, number} = task
   return <section className="task-reading">
     <h3>{title} · V{number}</h3>
+    {data.session && <button className="link" onClick={() => follow(data)}>继续文献对话</button>}
     <p className="small">{data.scope.collection || '全部知识库'} · {data.source || '全部文献'}
       {data.provider && (data.provider === 'local' ? ' · 本地模型' : ' · DeepSeek')}</p>
     <p className="small">保存时的内容。引用从当前知识库回读，原文移除后可能无法打开。</p>
@@ -91,7 +92,7 @@ function Reading({task, open}) {
   </section>
 }
 
-export function Tasks({close, open, resume}) {
+export function Tasks({close, open, resume, follow}) {
   const [tasks, setTasks] = useState(null)
   const [reading, setReading] = useState(null)
   const [error, setError] = useState('')
@@ -132,12 +133,12 @@ export function Tasks({close, open, resume}) {
       <Notice text={error} />
       {reading ? <>
         <button className="link" onClick={() => setReading(null)}>← 返回全部任务</button>
-        <Reading task={reading} open={open} />
+        <Reading task={reading} open={open} follow={follow} />
       </> : <>
         <p className="small">仅显示主动保存在此浏览器的任务。删除不会清除已打开的内容、原始文件或服务端问答会话。</p>
         {!tasks && !error && <p>正在读取…</p>}
         {tasks?.length === 0 && <div className="empty"><Archive />暂无保存的任务
-          <p>在助手、智能问答、知识检索或超声原图中点击「保存任务」。</p></div>}
+          <p>在智能助手、知识库或超声原图中点击「保存任务」。</p></div>}
         {tasks?.map(task => {
           const [label, Icon] = kinds[task.kind]
           return <details key={task.id}>

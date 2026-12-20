@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import agent, library, measurement, qa, report_tools, sessions, segmentation, vision
+from . import agent, assistant, library, measurement, qa, report_tools, sessions, segmentation, vision
 from .index import search_index
 from .timed_chat import TimedChat
 from .ultrasound_plan import plan_tools
@@ -112,6 +112,7 @@ def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=
                   description="本地合成示例。先试检索，再按 evidence_id 回读原文。")
     segmentation.mount(app, Path("local/segmentation"))
     vision.mount(app, db, search, catalog is not None)
+    assistant.mount(app)
 
     @contextmanager
     def model_slot():

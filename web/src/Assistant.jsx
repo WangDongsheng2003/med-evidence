@@ -1,19 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bot, Paperclip, SendHorizontal, X, RotateCcw, FileText, ScanLine } from 'lucide-react'
+import { Bot, Paperclip, SendHorizontal, X, RotateCcw, FileText, ScanLine, SlidersHorizontal, Wrench } from 'lucide-react'
 import { tools, planTask, executePlan } from './assistantPlan'
 import { handlers, loadAttachment } from './assistantTools'
-import { request } from './client'
+import { request, historyTurn } from './client'
+import { Consent } from './Knowledge'
+import { Options, initialOptions, newSession, remember, DraftReview } from './AssistantOptions'
 import { drawPreview } from './vision'
-import { Modal, Notice } from './shared'
+import { Modal, Notice, Answer } from './shared'
 import { imagePoint } from './calipers'
 import { selection } from './maskEdit'
 import { SaveTask } from './Tasks'
 import './assistant.css'
 
 const examples = {
-  none:['检索甲状腺超声相关指南','像素间距缺失时如何记录面积？'],
+  none:['检索超声测量相关指南','像素间距缺失时如何记录面积？'],
   image:['描述图中明暗分布','观察图像边缘，说明看不清的地方'],
-  thyroid:['分割并测量大小，查找相关指南','描述图中明暗分布'],
+  thyroid:['测量大小，查找相关指南并生成观察草稿','描述图中明暗分布'],
   document:['查找文中关于测量的原句','定位随访相关段落'],
   report:['帮我核对报告缺了哪些字段','提取结节尺寸并查找相关指南'],
 }
@@ -62,14 +64,19 @@ function Crop({attachment,close,apply}) {
 }
 
 function Step({step, open, inspect}) {
-  const {id,state,value,error} = step
+  const {id,state,value,error,via} = step
+  if (id === 'answer' && value) return <div className="assistant-answer">
+    <Answer data={{...value,answer:value.message}} open={open} />
+  </div>
   return <section className="assistant-step">
-    <div><b>{tools[id].label}</b><span data-state={state}>{state}</span></div>
+    <div><b>{tools[id].label}</b><span data-state={state}>{state}</span>
+      {via === 'fallback' && <span>按依赖顺序执行</span>}</div>
     {error && <p className="assistant-error">{error}</p>}
     {value?.text && <details><summary>核对提取的全文 · {value.text.length} 字</summary>
       <p>{value.text}</p></details>}
     {value?.preview && <img alt="候选分割轮廓" src={value.preview} />}
     {value?.message && <p>{value.message}</p>}
+    {id === 'draft' && value && <DraftReview value={value} />}
     {value?.preview && <button className="link" onClick={inspect}>在超声原图中修正或标定 ↗</button>}
     {!!value?.hits?.length && <details>
       <summary>查看 {value.hits.length} 条候选片段</summary>
@@ -96,7 +103,7 @@ function transcript(turns) {
   })
 }
 
-export default function Assistant({open, managed, inspectImage}) {
+export default function Assistant({open, managed, inspectImage, catalog, follow, consumeFollow, connected}) {
   const [attachment,setAttachment] = useState(null)
   const [cropping,setCropping] = useState(false)
   const [kind,setKind] = useState('none')
@@ -106,6 +113,18 @@ export default function Assistant({open, managed, inspectImage}) {
   const [error,setError] = useState('')
   const [plan,setPlan] = useState(null)
   const [generation,setGeneration] = useState(0)
+  const [options,setOptions] = useState(initialOptions)
+  const [settings,setSettings] = useState(false)
+  const [more,setMore] = useState(false)
+  const [preview,setPreview] = useState(null)
+  const [partial,setPartial] = useState('')
+  const key = useRef('')
+  const initialized = useRef(false)
+  const docs = catalog?.documents || []
+  const {provider,scope,session} = options
+  const cloud = managed && provider === 'deepseek' && !attachment
+  const validScope = !(scope.collection || scope.source) || docs.some(d =>
+    (!scope.collection || scope.collection === d.collection) && (!scope.source || scope.source === d.id))
   const cache = useRef({})
   const pending = useRef()
   const input = useRef()
@@ -114,7 +133,20 @@ export default function Assistant({open, managed, inspectImage}) {
   useEffect(() => () => pending.current?.abort(),[])
   useEffect(() => {
     if (list.current) list.current.scrollTop = list.current.scrollHeight
-  },[turns])
+  },[turns,partial])
+  useEffect(() => {
+    if (!connected || busy) return
+    if (follow) {
+      initialized.current = true
+      consumeFollow()
+      if (canReset()) load({provider:follow.provider,scope:follow.scope,session:follow.session})
+    } else if (!initialized.current) {
+      initialized.current = true
+      try {
+        if (!attachment && !turns.length && sessionStorage.getItem('assistant-session')) load(options)
+      } catch { /* history loading is optional */ }
+    }
+  },[connected,follow,busy])
   const question = text.trim()
   let steps = [], problem = ''
   try { steps = planTask(kind, question, cache.current, plan) }
@@ -126,12 +158,52 @@ export default function Assistant({open, managed, inspectImage}) {
     setError('')
   }
   function reset(next, type) {
+    if (next && !attachment) {
+      key.current = ''
+      const local = {scope:{collection:'',source:''},provider:'local',session:session ? newSession() : ''}
+      setOptions(local)
+      remember(local)
+    }
     cache.current = {}
     setAttachment(next)
     setKind(type)
     setGeneration(n => n+1)
     setTurns([])
     change('')
+  }
+  function fresh() {
+    if (!canReset()) return
+    const next = {...options, session:session ? newSession() : ''}
+    reset(null,'none')
+    setOptions(next)
+    remember(next)
+  }
+  async function load(next) {
+    setSettings(false)
+    if (next.session && (!/^[\p{L}\p{N}_-]{1,64}$/u.test(next.session) || /^sk-/i.test(next.session))) {
+      setError('请使用不超过 64 位的文字、数字、下划线或短横线作为会话名。')
+      return
+    }
+    if (!managed && (next.provider !== 'local' || next.scope.source || next.scope.collection)) {
+      setError('当前服务不支持此会话范围。')
+      return
+    }
+    setBusy('载入会话')
+    const controller = new AbortController()
+    pending.current = controller
+    try {
+      const params = new URLSearchParams({...next.scope,session:next.session,provider:next.provider})
+      const url = managed ? '/qa/history?' + params : '/sessions/' + encodeURIComponent(next.session) + '/history?answers=true'
+      const saved = next.session ? (await request(url,null,'GET',controller.signal)).turns : []
+      controller.signal.throwIfAborted()
+      if (next.provider !== provider) key.current = ''
+      reset(null,'none')
+      setOptions(next)
+      remember(next)
+      setTurns(saved.map(row => ({question:row.question,steps:[{id:'answer',state:'完成',
+        value:{...historyTurn(row),message:row.answer}}]})))
+    } catch (err) { if (!controller.signal.aborted) setError(err.message) }
+    finally {setBusy('')}
   }
   function canReset() {
     return !busy && (!turns.length || window.confirm('这将清空当前助手对话和临时结果，继续吗？'))
@@ -162,8 +234,8 @@ export default function Assistant({open, managed, inspectImage}) {
   async function execute(retry) {
     const last = turns.at(-1)
     const task = retry ? last.question : question
-    const ids = retry ? last.steps.map(s => s.id) : steps
-    if (busy || !ids.length) return
+    const ids = retry ? last.steps.map(s => s.id).filter(id => id !== 'refine') : steps
+    if (busy || !ids.length || !connected || !validScope) return
     const earlier = retry ? turns.slice(0,-1) : turns.slice(-19)
     const history = earlier.flatMap(t => {
       const answer = t.steps.find(s => s.id === 'vision')?.value?.message
@@ -173,27 +245,46 @@ export default function Assistant({open, managed, inspectImage}) {
     const signal = controller.signal
     pending.current = controller
     const available = {...cache.current}
-    if (retry) for (const s of last.steps) if (s.value) available[s.id] = s.value
-    const actions = handlers({kind,question:task,attachment,history,signal,managed})
+    if (retry) for (const s of last.steps) if (s.value && s.id !== 'draft') available[s.id] = s.value
+    const approve = info => new Promise((resolve,reject) => {
+      const cancel = () => {setPreview(null);setText(task);reject(new Error('已取消发送'))}
+      signal.addEventListener('abort',cancel,{once:true})
+      setPreview({info,cancel,confirm:secret => {
+        signal.removeEventListener('abort',cancel)
+        setPreview(null)
+        key.current = secret
+        resolve(secret)
+      }})
+    })
+    const actions = handlers({kind,question:task,attachment,history,signal,managed,scope,
+      session,provider,approve,onText:(event,chunk) => {
+        if (!signal.aborted) setPartial(p=>event === 'delta' ? p+chunk+'\n' : chunk+'\n')
+      }})
     let progress = ids.map(id => ({id,state:'等待'}))
+    const order = []
     const show = () => setTurns([...earlier,{question:task,steps:progress}])
     setBusy('正在执行')
-    if (!retry) change('')
+    if (!retry || text.trim() === task) change('')
     setError('')
     show()
     try {
-      await executePlan({kind,steps:ids,signal,previous:available,
+      if (session && ids.includes('answer')) remember(options)
+      await executePlan({kind,question:task,steps:ids,signal,previous:available,
+        decide:body => request('/assistant/next',body,'POST',signal),
         run:(id,values) => actions[id](values),
-        update(id,state,value,error) {
+        update(id,state,value,error,via) {
           if (value && ['segment','measure','read'].includes(id)) cache.current[id] = value
-          progress = progress.map(s => s.id === id ? {id,state,value,error} : s)
+          if (!order.includes(id)) order.push(id)
+          const current = {id,state,value,error,via}
+          progress = [...order.map(key=>key===id ? current : progress.find(s=>s.id===key)),
+            ...progress.filter(s=>!order.includes(s.id))]
           show()
         }})
     } catch (err) {
       progress = progress.map(s => s.value || s.error ? s : {...s,state:'已停止',error:'未完成'})
       show()
       if (!signal.aborted) setError(err.message)
-    } finally {setBusy('')}
+    } finally {setBusy(''); setPartial('')}
   }
   const failed = turns.at(-1)?.steps.some(s => s.error)
   function inspect() {
@@ -202,6 +293,16 @@ export default function Assistant({open, managed, inspectImage}) {
       segment:{result:cache.current.segment.result,padded:true,threshold:50,roi:attachment.roi}})
   }
   return <div className="assistant">
+    {settings && <Options options={options} managed={managed} docs={docs} close={()=>setSettings(false)}
+      apply={next=>{if (!turns.some(t=>t.steps.some(s=>s.id!=='answer')) || canReset()) load(next)}} />}
+    {preview && <Consent preview={preview.info} saved={key.current} close={preview.cancel} confirm={preview.confirm} />}
+    {more && <Modal title="更多工具" close={()=>setMore(false)}>
+      <div className="agent-extra" onClick={()=>setMore(false)}>
+        <a href="#ultrasound">超声原图<span>修正轮廓、手动标定、编辑观察草稿</span></a>
+        <a href="#measure">影像测量<span>导入二值掩膜，核对像素间距与面积</span></a>
+        <a href="#reports">报告工具<span>导入两次报告，核对并配对记录</span></a>
+      </div>
+    </Modal>}
     {cropping && <Crop attachment={attachment} close={() => setCropping(false)} apply={roi => {
       if (!canReset()) return
       const {width,height} = attachment.image
@@ -210,26 +311,35 @@ export default function Assistant({open, managed, inspectImage}) {
       setCropping(false)
     }} />}
     <div className="intro">
-      <div><h1>智能助手</h1><p>先核对工具计划，再在本机执行。请使用脱敏资料。</p></div>
+      <div><h1>智能助手</h1></div>
       <div className="actions">
         {!!turns.length && <SaveTask key={generation} kind="assistant" disabled={!!busy}
-          snapshot={() => ({summary:turns.length + ' 轮任务',data:{items:transcript(turns),scope:{},provider:'local'}})} />}
-        <button className="secondary" disabled={!!busy} onClick={() => canReset() && reset(null,'none')}>
+          snapshot={() => ({summary:turns.length + ' 轮任务',data:{items:transcript(turns),scope,
+            source:docs.find(d=>d.id===scope.source)?.title,
+            session:!attachment && turns.some(t=>t.steps.some(s=>s.id==='answer' && s.value)) ? session : '',
+            provider:cloud ? provider : 'local'}})} />}
+        <button className="quiet" onClick={()=>setMore(true)}><Wrench />更多工具</button>
+        <button className="secondary" disabled={!!busy} onClick={fresh}>
           <RotateCcw />新任务</button>
       </div>
     </div>
     <section className="card assistant-box">
       <div ref={list} className="assistant-list" role="log" aria-label="助手执行记录">
         {!turns.length && <div className="empty">
-          <Bot /><h2>{attachment ? '想核对这份资料的哪些内容？' : '想从哪一步开始？'}</h2>
-          <p>{attachment ? '选择下方示例，或直接输入任务。' : '直接提问查本地文献，或添加图片、文字版 PDF 和 TXT。'}</p>
+          <Bot /><h2>{attachment ? '想核对这份资料的哪些内容？' : '今天想核对什么？'}</h2>
+          <p>{attachment ? '选择下方示例，或直接输入任务。' : '提问查文献，或添加脱敏影像和报告。'}</p>
           <div className="examples">{examples[kind].map(q =>
             <button className="secondary" key={q} disabled={!!busy} onClick={() => change(q)}>{q}</button>)}</div>
         </div>}
         {turns.map((turn,i) => <article key={i}>
           <div className="bubble">{turn.question}</div>
+          {turn.steps.length > 1 && <details className="agent-log"><summary>执行过程 · {turn.steps.length} 步</summary>
+            {turn.steps.map(s=><div key={s.id}>{tools[s.id].label} · {s.state}　
+              {({model:'本机函数调用',rule:'直接执行',guard:'依赖检查',fallback:'本机规则',cache:'本轮复用',replan:'零命中补查'})[s.via]}</div>)}
+          </details>}
           {turn.steps.map(s => <Step key={s.id} step={s} open={open} inspect={inspect} />)}
         </article>)}
+        {partial && <p className="qaPartial">{partial}</p>}
         {failed && !busy && <button className="link" onClick={() => execute(true)}>
           <RotateCcw />重试未完成步骤</button>}
       </div>
@@ -250,8 +360,15 @@ export default function Assistant({open, managed, inspectImage}) {
             onClick={() => canReset() && reset(null,'none')}><X /></button>
         </div>}
         <Notice text={error} />
+        {!validScope && <Notice text="原文献范围已失效，请在对话设置中重新选择。" />}
         <form onSubmit={e => {e.preventDefault();execute(false)}}>
           <textarea aria-label="助手任务" value={text} rows={2} disabled={!!busy} maxLength={300}
+            onKeyDown={e => {
+              if (e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                execute(false)
+              }
+            }}
             placeholder={turns.length ? '继续输入任务或追问…' : '输入问题，或添加一份资料…'}
             onChange={e => change(e.target.value)} />
           <div className="assistant-actions">
@@ -259,18 +376,26 @@ export default function Assistant({open, managed, inspectImage}) {
               onChange={e => {attach(e.target.files[0]);e.target.value=''}} />
             <button type="button" className="quiet" disabled={!!busy} onClick={() => input.current.click()}>
               <Paperclip />{attachment ? '更换资料' : '添加资料'}</button>
+            {!attachment && <button type="button" className="quiet" aria-label="对话设置" disabled={!!busy}
+              onClick={()=>setSettings(true)}><SlidersHorizontal />{cloud ? 'DeepSeek' : '本地模型'} · {session ? '多轮' : '单次'}</button>}
+            {cloud && key.current && <button type="button" className="quiet" onClick={()=>{
+              key.current='';setError('已清除本页密钥。')
+            }}>清除密钥</button>}
             {kind === 'thyroid' && <button className="link" type="button" disabled={!!busy || !question || !!problem || question.length>200}
               onClick={() => plan ? setPlan(null) : suggest()}><ScanLine />{plan ? '恢复默认' : '本机模型规划'}</button>}
             {busy ? <button type="button" className="secondary" disabled={busy==='读取附件'}
               onClick={() => pending.current?.abort()}>{busy}{busy !== '读取附件' && ' · 停止'}</button> :
-              <button className="primary" disabled={!steps.length}><SendHorizontal />执行</button>}
+              <button className="primary" disabled={!connected || !validScope || !steps.length}>
+                <SendHorizontal />{cloud && steps.includes('answer') ? '预览' : '执行'}</button>}
           </div>
         </form>
         <div className="assistant-plan" role="status">{problem || (steps.length ?
-          (plan ? '本机建议' : '默认计划') + '　' + steps.map(id => tools[id].label + (cache.current[id] ? '（复用）' : '')).join(' → ')
+          (plan ? '本机建议' : '本轮工具') + '　' + steps.map(id => tools[id].label + (cache.current[id] ? '（复用）' : '')).join(' · ')
           : attachment?.image ? (attachment.roi ? '已框选 · ' + attachment.roi.w + ' × ' + attachment.roi.h +
             ' px。当前使用框内画面。' : '通用图片仅看图。甲状腺超声可选择专用分割，建议先框选目标。') :
-            '每次一份资料。短文档限 6 MiB、12 页、24,000 字，长文献请在文献管理中导入。')}</div>
+            attachment ? '短文档限 6 MiB、12 页、24,000 字。' :
+            (scope.collection || scope.source ? '文献范围 · ' + (docs.find(d=>d.id===scope.source)?.title || scope.collection) :
+            cloud ? '仅文献问答使用云端，发送前请核对预览。' : '支持 PNG、JPG、文字版 PDF 和 TXT。'))}</div>
       </div>
     </section>
   </div>

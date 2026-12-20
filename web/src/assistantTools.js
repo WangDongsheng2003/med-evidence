@@ -6,7 +6,7 @@ import { restore } from './maskEdit.js'
 import { grayscale } from './imageFeatures.js'
 import { drawPreview, packPreview, recentTurns } from './vision.js'
 import { describeRegion, suggestedQuery } from './imageTools.js'
-import { draftInputs } from './imageDraft.js'
+import { draftInputs, verifyPassage } from './imageDraft.js'
 
 export async function loadAttachment(file) {
   if (/\.(pdf|txt)$/i.test(file.name)) {
@@ -57,9 +57,14 @@ function reportText({current}) {
   return lines.join('\n')
 }
 
-export function handlers({attachment, kind, question, history, managed, signal}) {
+export function handlers({attachment, kind, question, history, managed, signal,
+  scope, session, provider, approve, onText}) {
   const {file,image,region} = attachment || {}
   const post = (path,body) => request(path,body,'POST',signal)
+  async function search(query,k) {
+    const {hits} = await post('/search',{question:query,k,...(managed ? scope : {})})
+    return {hits,query,message:hits.length ? '候选资料需对照原文核实。' : '没有匹配原文。'}
+  }
   return {
     async read() {
       const form = new FormData()
@@ -97,8 +102,30 @@ export function handlers({attachment, kind, question, history, managed, signal})
     async search() {
       const query = kind === 'thyroid' && /相关指南|相关文献|相关依据/.test(question)
         ? suggestedQuery(question) : question
-      const {hits} = await post('/search',{question:query,k:3})
-      return {hits,message:hits.length ? '按关键词检索，需单独核对。' : '未检索到相关原文，请换一个关键词。'}
+      return search(query,3)
+    },
+    async refine({search:original}) {
+      const short = original.query.replace(/请|帮我|相关|查找|检索|一下|指南|文献|依据|资料|知识库|[，。！？]/g,' ').trim()
+      const query = short && short !== original.query ? short : (kind === 'thyroid' ?
+        '甲状腺超声 测量' : original.query.split(/[\s，。]+/)[0].slice(0,12))
+      const result = await search(query || original.query,5)
+      if (!result.hits.length) result.message = '未检索到相关原文，请换一个关键词。'
+      return result
+    },
+    async draft({measure,search,refine}) {
+      const facts = measure.facts
+      if (!facts?.measurement) throw new Error('缺少有效测量，未生成草稿。')
+      const {description,review} = await post('/ultrasound/draft',facts)
+      const refs = []
+      for (const hit of (refine || search)?.hits || []) {
+        try {
+          const raw = await request('/evidence/' + encodeURIComponent(hit.evidence_id),null,'GET',signal)
+          const quote = verifyPassage(hit,raw)
+          refs.push({...quote,page:hit.page})
+        } catch { signal.throwIfAborted() }
+      }
+      const warning = facts.touches_edge ? '选区触边，请调整选框后重新核对。' : ''
+      return {refs,message:[description,review,warning, !refs.length ? '无已回读的参考资料。' : ''].filter(Boolean).join('\n')}
     },
     async vision(values) {
       const canvas = document.createElement('canvas')
@@ -108,9 +135,20 @@ export function handlers({attachment, kind, question, history, managed, signal})
       return {message:result.answer}
     },
     async answer() {
-      const result = managed ? await streamQA({provider:'local',question,collection:'',source:''},
-        '',signal,() => {}) : await post('/ask',{question,focus:true,verify_parts:true})
-      return {message:answerText(result.answer),citations:result.citations}
+      const body = {question,provider,...scope,...(session ? {session} : {})}
+      let key = ''
+      if (managed && provider === 'deepseek') {
+        const preview = await post('/qa/preview',body)
+        if (!preview.offline) {
+          key = await approve(preview)
+          signal.throwIfAborted()
+          body.confirmation = preview.confirmation
+        }
+      }
+      const result = managed ? await streamQA(body,key,signal,onText) :
+        session ? await post('/agent',{question,session,plan:true}) :
+          await post('/ask',{question,focus:true,verify_parts:true})
+      return {...result,message:answerText(result.answer)}
     },
   }
 }
