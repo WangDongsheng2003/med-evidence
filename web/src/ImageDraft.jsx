@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Download, FileText, Printer } from 'lucide-react'
 import { Modal } from './shared'
@@ -31,17 +31,23 @@ function GrayDistribution({ gray }) {
   </figure>
 }
 
-export default function ImageDraft({ geometry, run, region, hits }) {
+export default function ImageDraft({ geometry, run, region, hits, draftRef }) {
+  const saved = run.savedDraft
   const [visible, setVisible] = useState(false)
-  const [draft, setDraft] = useState(null)
-  const [description, setDescription] = useState('')
-  const [notes, setNotes] = useState('')
+  const [draft, setDraft] = useState(saved?.draft ?? null)
+  const [description, setDescription] = useState(saved?.description ?? '')
+  const [notes, setNotes] = useState(saved?.notes ?? '')
   const [confirmed, setConfirmed] = useState(false)
   const [sources, setSources] = useState(null)
-  const [references, setReferences] = useState([])
+  const [references, setReferences] = useState(saved?.references ?? [])
   const controller = useRef()
   const input = draftInputs(geometry, run)
   const record = localRecord(run, region, input)
+  useImperativeHandle(draftRef, () => {
+    if (!draft) return null
+    const {steps, scale, selected, mask, edits} = run
+    return {draft, description, notes, references, record, run:{steps, scale, selected, mask, edits}}
+  })
   const canExport = confirmed && !!description.trim()
   const content = [record, draft, description, notes, references]
   useEffect(() => () => controller.current?.abort(), [])
@@ -90,6 +96,8 @@ export default function ImageDraft({ geometry, run, region, hits }) {
         <section className="draft-facts">
           <strong>{record.scope}</strong>
           <div>{record.facts}</div>
+          {saved && saved.record.facts !== record.facts &&
+            <div role="alert">重算结果有变化，请重新核对草稿。保存时的读数为 {saved.record.facts}</div>}
         </section>
         {!draft ? <div role="status">本地模型正在整理观察描述…</div> : <>
           <label>观察描述
@@ -119,7 +127,12 @@ export default function ImageDraft({ geometry, run, region, hits }) {
                 <span>{source.text}</span>
               </label>)}
           </details>}
-          <div className="draft-hint">仅供研究。重新分析、换图或修改选区与标定会清空草稿。</div>
+          {saved && !!references.length && <details>
+            <summary>已保存的背景参考（{references.length}）</summary>
+            {references.map(ref => <p key={ref.id}>{ref.text}</p>)}
+            <button className="link" onClick={() => {setReferences([]); setConfirmed(false)}}>移除背景参考</button>
+          </details>}
+          <div className="draft-hint">仅供研究。关闭草稿后可在图像预览旁保存任务。重新分析、换图或修改选区与标定会清空当前草稿。</div>
           <div className="draft-footer">
             <label className="draft-check"><input type="checkbox" checked={confirmed}
               onChange={e => setConfirmed(e.target.checked)} />我已核对读数和内容</label>

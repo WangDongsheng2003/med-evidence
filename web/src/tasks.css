@@ -1,0 +1,37 @@
+.top:has(.topTools) {gap:22px}
+.top nav {gap:18px}
+.top .topTools {gap:12px}
+.top .topTools button {white-space:nowrap; padding-left:12px}
+.task-form {display:grid; gap:14px; padding-top:12px}
+.task-form label {display:grid; gap:6px}
+.task-form input {width:100%; min-width:0}
+.task-form .primary {justify-self:end}
+.task-form, .task-list {overflow-wrap:anywhere; line-height:1.6}
+.task-list details, .task-reading article {border-top:1px solid var(--line); padding:12px 0}
+.task-list summary, .task-version {display:flex; gap:12px; align-items:center}
+.task-list summary {cursor:pointer; list-style:none}
+.task-list summary svg, .task-version strong {color:var(--teal)}
+.task-list summary:after {content:'展开'; margin-left:auto; color:var(--teal); flex:none; font-size:13px}
+.task-list details[open] summary:after {content:'收起'}
+.task-list small {display:block; padding:0; margin:4px 0; background:none; color:var(--muted); white-space:normal}
+.task-version {margin:10px 0; padding:12px; border-radius:10px; background:#f2f7f8; font-size:13px; flex-wrap:wrap}
+.task-version div {flex:1 0 180px; max-width:100%}
+.task-reading .link {white-space:normal; text-align:left}
+.intro .task-save {margin-top:6px}
+.us .intro p {overflow-wrap:anywhere}
+.task-form {grid-template-columns:minmax(0,1fr)}
+.us .row:has(.task-save) {flex-wrap:wrap; gap:8px; height:auto; padding-block:12px}
+.us .row .task-save {margin-left:auto}
+@media (min-width:801px) and (max-width:1279px) {
+  .top .status {display:none}
+  .top .topTools button {font-size:0; gap:0}
+  .top nav {gap:12px; overflow-x:auto}
+}
+@media (max-width:800px) {
+  .top:has(.topTools) {gap:0}
+  .top .topTools {gap:8px}
+  .top .topTools button {padding-left:8px}
+}
+@media (max-width:390px) {
+  .top .status {display:none}
+}

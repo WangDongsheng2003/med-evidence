@@ -12,6 +12,7 @@ import {
 import { request, historyTurn, streamQA } from './client'
 import { Answer, Busy, Notice, Modal } from './shared'
 import { ScopeFields } from './Documents'
+import { SaveTask } from './Tasks'
 
 const questions = ['像素间距缺失时保留什么？', '如何换算平方毫米面积？', '掩膜尺寸不一致时怎么办？']
 
@@ -40,7 +41,7 @@ export function Library({ open, managed, catalog, scope, setScope, catalogError,
       setQuestion(imageSearch.question)
       setK(imageSearch.k)
     }
-    setResult(imageSearch?.result || null)
+    setResult(imageSearch ? {...imageSearch.result, query:imageSearch.question} : null)
     setError('')
     setBusy(false)
   }, [scope, imageSearch])
@@ -53,7 +54,7 @@ export function Library({ open, managed, catalog, scope, setScope, catalogError,
     setResult(null)
     try {
       const data = await request('/search', { question: text, k, ...(managed ? scope : {}) })
-      if (id === active.current) setResult(data)
+      if (id === active.current) setResult({...data, query:text})
     } catch (e) {
       if (id === active.current) setError(e.message)
     } finally {
@@ -67,6 +68,11 @@ export function Library({ open, managed, catalog, scope, setScope, catalogError,
           <h1>知识检索</h1>
           <p>检索本地文献，核对命中片段的出处、页码与原文。</p>
         </div>
+        {!!result?.hits.length && <SaveTask kind="library" snapshot={() => ({
+          summary:result.hits.length + ' 条片段',
+          data:{scope, source:catalog?.documents.find(d => d.id === scope.source)?.title,
+            question:result.query, hits:result.hits},
+        })} />}
       </div>
       <section className="card pad">
         {managed && <ScopeFields docs={catalog?.documents || []} scope={scope} onChange={setScope} />}
@@ -297,6 +303,14 @@ function Conversation({ open, managed, provider, setProvider, docs, scope, setFi
         <div>
           <h1>智能问答</h1>
           <p>{managed ? cloud ? '先在本机检索，每次确认后才发送至 DeepSeek。' : '检索与回答均在本机完成。' : '基于本地手册提问，查看回答引用和工具调用过程。'}</p>
+          {!!items.length && <SaveTask key={multi ? session : 'single-' + items.length}
+            kind="chat" disabled={!!loading} snapshot={() => ({
+              summary:multi ? items.length + ' 轮问答' : '单次问答',
+              data:{scope, provider, source:docs.find(d => d.id === scope.source)?.title,
+                items:(multi ? items : items.slice(-1)).map(({question, answer, status, citations,
+                  supplementary, trace, subqueries, part_checks, reason}) =>
+                  ({question, answer, status, citations, supplementary, trace, subqueries, part_checks, reason}))},
+            })} />}
         </div>
         <div className="segmented">
           {[

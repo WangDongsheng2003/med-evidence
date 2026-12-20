@@ -7,6 +7,7 @@ import { GeometryLines, GeometryPanel, useGeometry } from './GeometryPanel'
 import { FeaturePanel, SpotMarkers } from './FeaturePanel'
 import ImageAgent from './ImageAgent'
 import VisionChat from './VisionChat'
+import { SaveTask } from './Tasks'
 import { checkFormat, distance, imagePoint, mmPerPixel } from './calipers'
 import './ultrasound.css'
 
@@ -25,24 +26,41 @@ function Mark({ points, image, label, color }) {
   </g>
 }
 
-function Desk({ image, catalog, narrow }) {
+function Desk({ photo, catalog, narrow }) {
+  const {image, file, version} = photo
+  const saved = version?.data
+  const draftRef = useRef(null)
   const canvas = useRef()
   const frame = useRef()
   const [zoom, setZoom] = useState(1)
-  const [lines, setLines] = useState([])
+  const [lines, setLines] = useState(saved?.lines ?? [])
   const [start, setStart] = useState(null)
   const [tool, setTool] = useState('measure')
   const calibrating = tool === 'calibrate'
-  const [reference, setReference] = useState(null)
-  const [length, setLength] = useState('')
+  const [reference, setReference] = useState(saved?.reference ?? null)
+  const [length, setLength] = useState(saved?.length ?? '')
   const [warning, setWarning] = useState('')
-  const editor = useSegment(image, tool, choose)
+  const editor = useSegment(image, tool, choose, saved?.segment)
   const scale = mmPerPixel(reference, length)
   const geometry = useGeometry(editor, canvas)
   const [spots, setSpots] = useState(false)
   const [spot, setSpot] = useState(null)
   const active = spot?.result === geometry ? spot.index : 0
   const [hidden, setHidden] = useState(false)
+
+  async function snapshot() {
+    const {result, roi, padded, threshold, strokes, anchor} = editor
+    const segment = {result, roi, padded, threshold, strokes, anchor}
+    const draft = draftRef.current
+    const summary = [image.width + ' × ' + image.height + ' px',
+      result?.scores ? '阈值 ' + (threshold / 100).toFixed(2) : result ? '导入掩膜' : '',
+      geometry?.area ? '选区 ' + geometry.area + ' px²' : '',
+      lines.length ? lines.length + ' 条量距' : '', draft ? '含草稿' : ''].filter(Boolean).join(' · ')
+    // Detach from the original file on disk. Do not persist its path or file name.
+    const blob = saved?.file || new Blob([await file.arrayBuffer()], {type:file.type})
+    return {summary, data:{file:blob, width:image.width, height:image.height, lines, reference,
+      length, segment, geometry, draft}}
+  }
 
   useLayoutEffect(() => {
     const ctx = canvas.current.getContext('2d')
@@ -98,11 +116,14 @@ function Desk({ image, catalog, narrow }) {
   }
 
   return <>
-  <ImageAgent editor={editor} geometry={geometry} scale={scale} catalog={catalog} narrow={narrow} />
+  <ImageAgent editor={editor} geometry={geometry} scale={scale} catalog={catalog} narrow={narrow}
+    draftRef={draftRef} savedDraft={saved?.draft} />
   <div className="workspace">
     <section className="card">
       <div className="row">
         <h2><Scan />图像预览</h2>
+        <SaveTask kind="ultrasound" initial={version} snapshot={snapshot}
+          disabled={!!editor.busy || !!start || (!!editor.result && !geometry)} />
         <VisionChat image={image} editor={editor} geometry={geometry} scale={scale} narrow={narrow} />
       </div>
       <div className="us-frame" ref={frame}>
@@ -183,15 +204,23 @@ function Desk({ image, catalog, narrow }) {
   </>
 }
 
-export default function Ultrasound({ catalog, narrow }) {
+export default function Ultrasound({ catalog, narrow, resume, consumeResume }) {
   const [photo, setPhoto] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const input = useRef()
   const version = useRef(0)
   useLayoutEffect(() => () => photo?.image.close(), [photo])
+  useLayoutEffect(() => {
+    if (!resume) return
+    consumeResume()
+    if (busy) return setError('图片正在加载，请稍后从历史重新打开。')
+    if (!photo || window.confirm('打开历史版本会替换当前图片，未保存的修改会丢失。继续吗？')) {
+      open(resume.data.file, resume)
+    }
+  }, [resume])
 
-  async function open(file) {
+  async function open(file, saved) {
     if (!file || busy) return
     setBusy(true)
     setError('')
@@ -204,7 +233,11 @@ export default function Ultrasound({ catalog, narrow }) {
         image.close()
         throw new Error('图片过大，请选择不超过 1677 万像素的原图。')
       }
-      setPhoto({ image, id: ++version.current })
+      if (saved && (saved.data.width !== image.width || saved.data.height !== image.height)) {
+        image.close()
+        throw new Error('保存的原图尺寸与记录不一致，已停止恢复。')
+      }
+      setPhoto({ image, file, version:saved, id: ++version.current })
     } catch (err) {
       setError(err.message)
     } finally {
@@ -219,7 +252,8 @@ export default function Ultrasound({ catalog, narrow }) {
     <div className="intro">
       <div>
         <h1>超声原图</h1>
-        <p>请使用脱敏图片，影像分析在本机完成。</p>
+        <p>{photo?.version ? '正在编辑「' + photo.version.title + '」，修改后请另存版本。' :
+          '请使用脱敏图片。当前自动分割工具仅适用于甲状腺超声，影像分析在本机完成。'}</p>
       </div>
       <div className="actions">
         <input ref={input} hidden type="file" aria-label="选择超声图片" accept="image/png,image/jpeg"
@@ -231,7 +265,7 @@ export default function Ultrasound({ catalog, narrow }) {
       </div>
     </div>
     <Notice text={error && photo ? error + ' 当前仍显示上一张图片。' : error} />
-    {photo ? <Desk key={photo.id} image={photo.image} catalog={catalog} narrow={narrow} /> :
+    {photo ? <Desk key={photo.id} photo={photo} catalog={catalog} narrow={narrow} /> :
       <section className="card us-empty">
         <button disabled={busy} onClick={() => input.current.click()}>
           <ImagePlus /><strong>{busy ? '正在读取…' : '点击选择或将超声原图拖到这里'}</strong>

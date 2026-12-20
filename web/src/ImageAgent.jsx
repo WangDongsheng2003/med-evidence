@@ -7,7 +7,7 @@ import './imageAgent.css'
 
 const quickTools = ['measure', 'features']
 
-function Results({ run, geometry, narrow }) {
+function Results({ run, geometry, narrow, draftRef }) {
   const { steps, scale, selected, search, failure } = run
   const [lookup, setLookup] = useState(null)
   useEffect(() => {
@@ -24,7 +24,7 @@ function Results({ run, geometry, narrow }) {
   const pending = (search && !lookup) || (steps[0] !== 'search' && !region && !issue)
   const partial = issue || lookup?.error || (steps.includes('features') && region && !region.features)
   const draft = !pending && !issue && (region?.measure || region?.features)
-    ? <ImageDraft geometry={geometry} run={run} region={region} hits={lookup?.hits} /> : null
+    ? <ImageDraft geometry={geometry} run={run} region={region} hits={lookup?.hits} draftRef={draftRef} /> : null
   if (run.quick) return <section className="ia-summary" aria-label="影像任务结果" role="status">
     {issue || (!region ? '正在测量…' : <>
       <strong>{region.region}</strong>
@@ -57,12 +57,14 @@ function Results({ run, geometry, narrow }) {
   </section>
 }
 
-export default function ImageAgent({ editor:e, geometry, scale, catalog, narrow }) {
+export default function ImageAgent({ editor:e, geometry, scale, catalog, narrow, draftRef, savedDraft }) {
   const [custom, setCustom] = useState(false)
   const [text, setText] = useState('')
   const [plan, setPlan] = useState(null)
   const [query, setQuery] = useState('')
-  const [run, setRun] = useState(null)
+  // Restore an existing draft without replaying a search or sending any model request.
+  const [run, setRun] = useState(() => savedDraft ?
+    {...savedDraft.run, id:0, quick:true, savedDraft} : null)
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState('')
   const pending = useRef(null)
@@ -184,6 +186,6 @@ export default function ImageAgent({ editor:e, geometry, scale, catalog, narrow 
       {notice && <p role="alert">{notice}</p>}
       </>}
     </div>
-    {run && <Results key={run.id} run={run} geometry={geometry} narrow={narrow} />}
+    {run && <Results key={run.id} run={run} geometry={geometry} narrow={narrow} draftRef={draftRef} />}
   </section>
 }

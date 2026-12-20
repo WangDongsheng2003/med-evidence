@@ -20,22 +20,22 @@ async function localRequest(path, signal, body) {
   return response
 }
 
-export function useSegment(image, tool, choose) {
+export function useSegment(image, tool, choose, saved = {}) {
   const {width, height} = image
   const layer = useRef()
   const active = useRef()
   const [busy, setBusy] = useState('')
   const [status, setStatus] = useState(null)
-  const [result, setResult] = useState(null)
+  const [result, setResult] = useState(saved.result ?? null)
   const [error, setError] = useState('')
-  const [roi, setRoi] = useState(null)
-  const [padded, setPadded] = useState(true)
-  const [threshold, setThreshold] = useState(50)
+  const [roi, setRoi] = useState(saved.roi ?? null)
+  const [padded, setPadded] = useState(saved.padded ?? true)
+  const [threshold, setThreshold] = useState(saved.threshold ?? 50)
   const [visible, setVisible] = useState(true)
   const [radius, setRadius] = useState(Math.max(2, Math.round(Math.min(width, height) / 60)))
-  const [strokes, setStrokes] = useState([])
+  const [strokes, setStrokes] = useState(saved.strokes ?? [])
   const [count, setCount] = useState(0)
-  const [anchor, setAnchor] = useState(null)
+  const [anchor, setAnchor] = useState(saved.anchor ?? null)
   const region = useMemo(() => roi || {x:0, y:0, w:width, h:height}, [roi, width, height])
   const base = useMemo(() => {
     if (!result) return null
