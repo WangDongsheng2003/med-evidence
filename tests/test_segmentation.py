@@ -75,6 +75,11 @@ class SegmentTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(png.pixel(19, 15), (255,))
             self.assertEqual(png.pixel(20, 15), (0,))
             self.assertEqual(png.pixel(19, 16), (0,))
+            scores = await self.client.post(self.url + "&probabilities=true",
+                                            headers=self.headers, content=self.pixels)
+            self.assertEqual(scores.headers["content-type"], "application/octet-stream")
+            self.assertEqual(scores.headers["cache-control"], "no-store")
+            np.testing.assert_array_equal(np.frombuffer(scores.content, dtype="<f4"), data.ravel())
 
     @unittest.skipUnless(find_spec("numpy"), "requires numpy")
     async def test_empty_and_invalid_predictions(self):

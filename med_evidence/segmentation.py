@@ -65,7 +65,7 @@ class Segmenter:
         self.identity, self.session = identity, session
         return session
 
-    def predict(self, pixels, width, height):
+    def predict(self, pixels, width, height, probabilities=False):
         model = self.load()
         import numpy as np
 
@@ -80,6 +80,9 @@ class Segmenter:
         binary = output.reshape(SIZE, SIZE) >= 0.5
         if binary.all():
             raise Unavailable("模型将整张图标为前景，请核对输入，未生成掩膜。")
+        if probabilities:
+            # The editor reverses its own padding and ROI transform locally.
+            return output.astype("<f4", copy=False).tobytes()
         # Restore labels with nearest-neighbour sampling at pixel centres.
         x = ((np.arange(width) + 0.5) * SIZE / width).astype(int)
         y = ((np.arange(height) + 0.5) * SIZE / height).astype(int)
@@ -113,8 +116,8 @@ def mount(app, directory):
             return JSONResponse(dict(ready=False, message=str(exc)), headers=NO_STORE)
         return JSONResponse(dict(ready=True, size=SIZE), headers=NO_STORE)
 
-    @app.post("/segment", summary="分割灰度缩略图，返回与原图同尺寸的二值 PNG")
-    async def segment(request: Request, width: int, height: int):
+    @app.post("/segment", summary="返回二值 PNG，或供交互编辑的单通道浮点概率图")
+    async def segment(request: Request, width: int, height: int, probabilities: bool = False):
         if request.headers.get("X-Med-Evidence") != "local":
             raise HTTPException(403, "请使用本机工作台。")
         if (not 0 < width <= 16384 or not 0 < height <= 16384 or width * height > 16777216
@@ -129,7 +132,8 @@ def mount(app, directory):
             raise HTTPException(422, "灰度缩略图不完整。")
         try:
             with slot():
-                png = await run_in_threadpool(service.predict, data, width, height)
+                result = await run_in_threadpool(service.predict, data, width, height, probabilities)
         except Unavailable as exc:
             raise HTTPException(503, str(exc)) from None
-        return Response(png, media_type="image/png", headers=NO_STORE)
+        media = "application/octet-stream" if probabilities else "image/png"
+        return Response(result, media_type=media, headers=NO_STORE)

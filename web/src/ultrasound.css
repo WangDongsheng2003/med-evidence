@@ -20,6 +20,20 @@
 .us-plane {position: relative; cursor: crosshair; user-select: none}
 .us-plane canvas {display: block; width: 100%}
 .us-plane svg {position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none}
+.us-plane .us-overlay {position: absolute; inset: 0; pointer-events: none}
+.us-plane .us-ink[data-active=true] {pointer-events: auto; touch-action: none}
+.us-seg {min-width: 0}
+.us-seg .segmented button {padding: 0 8px; flex: 1}
+.us-seg .secondary[aria-pressed=true] {background: #ddf6f1; color: #075f5b; border-color: #6cbfb7}
+.us-region, .us-range {display: flex; gap: 10px; align-items: center; font-size: 13px}
+.us-region {flex-wrap: wrap}
+.us-region .link {margin-left: auto}
+.us-region .secondary, .us-edit .secondary {height: 34px; padding: 0 10px}
+.us-range input {flex: 1; width: 30%; padding: 0; accent-color: var(--teal)}
+.us-range output {font-weight: 600; color: #12655e; font-variant-numeric: tabular-nums}
+.us-tip {font-size: 13px; color: #86541c; background: #fff6e7; padding: 8px 12px; border-radius: 6px}
+.us-mask .us-buttons {margin-top: 6px; justify-content: space-between}
+.us-frame:has(.us-ink[data-active=true]) {outline: 2px solid var(--teal); outline-offset: -2px}
 .us-bar, .us-reading {display: flex; align-items: center; gap: 14px; padding: 10px 0}
 .us-bar {justify-content: center}
 .us-bar button, .us-reading button {padding: 7px; border-radius: 6px; color: #335664}

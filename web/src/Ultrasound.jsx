@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ImagePlus, Ruler, ZoomIn, ZoomOut, Undo2, X, Scan } from 'lucide-react'
 import { Notice } from './shared'
-import Segment from './Segment'
+import Segment, { useSegment } from './Segment'
+import MaskLayer from './MaskLayer'
 import { checkFormat, distance, imagePoint, mmPerPixel } from './calipers'
 import './ultrasound.css'
 
@@ -26,19 +27,19 @@ function Desk({ image }) {
   const [zoom, setZoom] = useState(1)
   const [lines, setLines] = useState([])
   const [start, setStart] = useState(null)
-  const [calibrating, setCalibrating] = useState(false)
+  const [tool, setTool] = useState('measure')
+  const calibrating = tool === 'calibrate'
   const [reference, setReference] = useState(null)
   const [length, setLength] = useState('')
   const [warning, setWarning] = useState('')
-  const [overlay, setOverlay] = useState(null)
+  const editor = useSegment(image, tool, choose)
   const scale = mmPerPixel(reference, length)
 
   useLayoutEffect(() => {
     const ctx = canvas.current.getContext('2d')
     ctx.clearRect(0, 0, image.width, image.height)
     ctx.drawImage(image, 0, 0)
-    if (overlay) ctx.drawImage(overlay, 0, 0)
-  }, [image, overlay])
+  }, [image])
 
   function changeZoom(next) {
     const box = frame.current
@@ -51,13 +52,18 @@ function Desk({ image }) {
     })
   }
 
-  function mode(calibrate) {
+  function choose(next) {
     setStart(null)
     setWarning('')
-    setCalibrating(calibrate)
+    setTool(next)
+  }
+
+  function mode(calibrate) {
+    choose(calibrate ? 'calibrate' : 'measure')
   }
 
   function place(event) {
+    if (tool !== 'measure' && !calibrating) return
     const point = imagePoint(event.clientX, event.clientY, event.currentTarget.getBoundingClientRect(),
       image.width, image.height)
     setWarning('')
@@ -83,12 +89,15 @@ function Desk({ image }) {
       <div className="us-frame" ref={frame}>
         <div className="us-plane" style={{width: zoom * 100 + '%'}} onClick={place}>
           <canvas ref={canvas} width={image.width} height={image.height} aria-label="超声原图预览" />
+          <canvas className="us-overlay" ref={editor.layer} width={image.width} height={image.height}
+            style={{display:editor.result && editor.visible ? 'block' : 'none'}} aria-hidden="true" />
           <svg aria-hidden="true">
             {lines.map((pair, i) => <Mark key={i} image={image} points={pair} label={i + 1} color="#43ffe0" />)}
             {reference && <Mark image={image} points={reference} label="尺" color="#ffd070" />}
             {start && <Mark image={image} points={[start]} label={calibrating ? '尺' : lines.length + 1}
               color={calibrating ? '#ffd070' : '#43ffe0'} />}
           </svg>
+          <MaskLayer key={tool} editor={editor} />
         </div>
       </div>
       <div className="us-bar">
@@ -99,11 +108,11 @@ function Desk({ image }) {
           if (start) setStart(null)
           else setLines(lines.slice(0, -1))
           setWarning('')
-        }}><Undo2 />撤销</button>
+        }}><Undo2 />撤销量距</button>
       </div>
     </section>
     <div className="us-tools">
-    <Segment image={image} show={setOverlay} visible={!!overlay} />
+    <Segment editor={editor} />
     <section className="card">
       <div className="row"><h2><Ruler />手动量距</h2>
         <button className="quiet" onClick={() => {
@@ -115,10 +124,10 @@ function Desk({ image }) {
       </div>
       <div className="us-panel">
         <div className="segmented">
-          <button aria-pressed={!calibrating} onClick={() => mode(false)}>两点量距</button>
+          <button aria-pressed={tool === 'measure'} onClick={() => mode(false)}>两点量距</button>
           <button aria-pressed={calibrating} onClick={() => mode(true)}>标定比例</button>
         </div>
-        <p role="status">{warning || (calibrating
+        <p role="status">{tool !== 'measure' && !calibrating ? '点击「两点量距」即可退出分割编辑。' : warning || (calibrating
           ? (start ? '点击参考线的终点，再填入已知长度。' : '请点击已知长度的参考线起点。')
           : (start ? '再点一下终点，即可显示距离。' : '在图上依次点击起点和终点，可连续测量。'))}</p>
         {reference && <div className="us-scale">
