@@ -3,6 +3,7 @@ import { ImagePlus, Ruler, ZoomIn, ZoomOut, Undo2, X, Scan } from 'lucide-react'
 import { Notice } from './shared'
 import Segment, { useSegment } from './Segment'
 import MaskLayer from './MaskLayer'
+import { GeometryLines, GeometryPanel, useGeometry } from './GeometryPanel'
 import { checkFormat, distance, imagePoint, mmPerPixel } from './calipers'
 import './ultrasound.css'
 
@@ -34,6 +35,8 @@ function Desk({ image }) {
   const [warning, setWarning] = useState('')
   const editor = useSegment(image, tool, choose)
   const scale = mmPerPixel(reference, length)
+  const geometry = useGeometry(editor)
+  const [hidden, setHidden] = useState(false)
 
   useLayoutEffect(() => {
     const ctx = canvas.current.getContext('2d')
@@ -63,9 +66,17 @@ function Desk({ image }) {
   }
 
   function place(event) {
-    if (tool !== 'measure' && !calibrating) return
     const point = imagePoint(event.clientX, event.clientY, event.currentTarget.getBoundingClientRect(),
       image.width, image.height)
+    if (tool === 'pick') {
+      if (point.x < image.width && point.y < image.height &&
+          editor.pixels?.[Math.floor(point.y) * image.width + Math.floor(point.x)]) {
+        setHidden(false)
+        editor.pick(point)
+      }
+      return
+    }
+    if (tool !== 'measure' && !calibrating) return
     setWarning('')
     if (!start) return setStart(point)
     const pair = [start, point]
@@ -92,6 +103,7 @@ function Desk({ image }) {
           <canvas className="us-overlay" ref={editor.layer} width={image.width} height={image.height}
             style={{display:editor.result && editor.visible ? 'block' : 'none'}} aria-hidden="true" />
           <svg aria-hidden="true">
+            {editor.visible && !hidden && <GeometryLines result={geometry} image={image} />}
             {lines.map((pair, i) => <Mark key={i} image={image} points={pair} label={i + 1} color="#43ffe0" />)}
             {reference && <Mark image={image} points={reference} label="尺" color="#ffd070" />}
             {start && <Mark image={image} points={[start]} label={calibrating ? '尺' : lines.length + 1}
@@ -110,6 +122,8 @@ function Desk({ image }) {
           setWarning('')
         }}><Undo2 />撤销量距</button>
       </div>
+      {editor.result && <GeometryPanel editor={editor} result={geometry} scale={scale}
+        reference={reference} hidden={hidden} toggle={() => setHidden(!hidden)} />}
     </section>
     <div className="us-tools">
     <Segment editor={editor} />
@@ -209,7 +223,7 @@ export default function Ultrasound() {
           <ImagePlus /><strong>{busy ? '正在读取…' : '点击选择或将超声原图拖到这里'}</strong>
           <span>PNG / JPG · 单张不超过 16 MiB</span>
         </button>
-        <p>打开后可手动量距、叠加已有掩膜，或使用本机模型生成候选轮廓。</p>
+        <p>打开后可手动量距。导入掩膜或使用本机模型分割后，自动测量候选区域。</p>
       </section>}
   </div>
 }

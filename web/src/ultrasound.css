@@ -46,6 +46,26 @@
 .us-reading {border-bottom: 1px solid var(--line); flex-wrap: wrap; font-variant-numeric: tabular-nums}
 .us-reading b {border-radius: 6px; color: #066e69; background: #dcf7f3; padding: 1px 8px}
 .us-reading button {margin-left: auto}
+.us-geometry {padding: 16px 22px; border-top: 1px solid var(--line); line-height: 1.55}
+.us-geometry-title, .us-geometry-actions {display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px}
+.us-geometry-title .link {margin-left: auto}
+.us-geometry p, .us-geometry-actions:not(:empty) {margin-top: 10px; font-size: 13px}
+.us-metrics {display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; margin: 12px 0 0}
+.us-metrics > div {background: #f4f8f9; border-radius: 8px; padding: 9px 14px}
+.us-metrics dt {color: #435864; font-size: 13px; display: flex; align-items: center; gap: 7px}
+.us-metrics > div:nth-child(1) dt::before, .us-metrics > div:nth-child(2) dt::before {
+  content: ''; width: 20px; border-top: 3px solid #d4970c;
+}
+.us-metrics > div:nth-child(2) dt::before {border-top: 3px dashed #d65e9e}
+.us-metrics dd {margin: 0; font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere}
+.us-metrics dd span {font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 4px}
+.us-metrics .us-physical {font-size: 14px; color: #066e69}
+@media (max-width: 560px), (min-width: 801px) and (max-width: 960px) {
+  .us-geometry {padding: 12px}
+  .us-metrics {grid-template-columns: repeat(2, minmax(0,1fr))}
+  .us-metrics > div {padding: 8px 10px}
+  .us-metrics dd {font-size: 16px}
+}
 .us-scale {padding: 14px; background: #fff8ea; border-radius: 8px; margin-top: 12px}
 .us-scale input {display: block; width: 100%; margin: 8px 0}
 @media (max-width: 800px) {

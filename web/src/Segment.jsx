@@ -35,6 +35,7 @@ export function useSegment(image, tool, choose) {
   const [radius, setRadius] = useState(Math.max(2, Math.round(Math.min(width, height) / 60)))
   const [strokes, setStrokes] = useState([])
   const [count, setCount] = useState(0)
+  const [anchor, setAnchor] = useState(null)
   const region = useMemo(() => roi || {x:0, y:0, w:width, h:height}, [roi, width, height])
   const base = useMemo(() => {
     if (!result) return null
@@ -51,6 +52,7 @@ export function useSegment(image, tool, choose) {
   }
 
   function reset(next, area) {
+    setAnchor(null)
     setRoi(area)
     setResult(next)
     setThreshold(50)
@@ -141,7 +143,12 @@ export function useSegment(image, tool, choose) {
     }
   }
 
-  return {layer, width, height, busy, status, error, result, region, roi, changeArea, padded,
+  return {layer, width, height, busy, status, error, result, region, roi, changeArea, padded, pixels, anchor,
+    pick(point) {
+      setAnchor(point)
+      setVisible(true)
+      choose('measure')
+    },
     resize(value) {
       if (value === padded || (result?.scores && !replaceOK())) return
       if (result?.scores) reset(null, roi)
