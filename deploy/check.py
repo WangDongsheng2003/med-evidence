@@ -19,12 +19,20 @@ def check(client, *, model=False, session=None, resume=False):
     quote = client.get("/evidence/" + hit["evidence_id"]).raise_for_status().json()
     assert quote["page"] == 2 and "保留前景像素数" in quote["text"]
     mask = Path(__file__).resolve().parents[1] / "examples/mask.png"
-    response = client.post("/measure", files={"mask": ("mask.png", mask.read_bytes(), "image/png")},
+    files = {"mask": ("mask.png", mask.read_bytes(), "image/png")}
+    for size, spacing, rule in [(32, {}, "missing_spacing"),
+                                (64, {"row_mm": 0.5, "col_mm": 0.5}, "size_mismatch")]:
+        response = client.post("/measure", files=files, data=dict(height=size, width=size, **spacing))
+        facts = response.raise_for_status().json()["measurement"]
+        assert facts["rule"] == rule and facts["area_mm2"] is None, facts
+        assert facts["foreground_pixels"] == 100, facts
+
+    response = client.post("/measure", files=files,
                            data=dict(height=32, width=32, row_mm=0.5, col_mm=0.5, explain=str(model)))
     result = response.raise_for_status().json()
     facts = result["measurement"]
-    assert facts["area_mm2"] == 25 and facts["foreground_pixels"] == 100, facts
-    print("OK: health, React, search, page 2, 100 px / 25 mm²")
+    assert facts["rule"] == "area" and facts["area_mm2"] == 25 and facts["foreground_pixels"] == 100, facts
+    print("OK: health, React, search, page 2, missing spacing, size mismatch, 100 px / 25 mm²")
 
     if model:
         assert result["status"] == "answered" and result["citations"][0]["page"] == 1, result
