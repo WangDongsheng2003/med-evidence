@@ -5,7 +5,6 @@ import Segment, { useSegment } from './Segment'
 import MaskLayer from './MaskLayer'
 import { GeometryLines, GeometryPanel, useGeometry } from './GeometryPanel'
 import { FeaturePanel, SpotMarkers } from './FeaturePanel'
-import RuleCheck from './RuleCheck'
 import ImageAgent from './ImageAgent'
 import { checkFormat, distance, imagePoint, mmPerPixel } from './calipers'
 import './ultrasound.css'
@@ -25,7 +24,7 @@ function Mark({ points, image, label, color }) {
   </g>
 }
 
-function Desk({ image, catalog, openEvidence }) {
+function Desk({ image, catalog, narrow }) {
   const canvas = useRef()
   const frame = useRef()
   const [zoom, setZoom] = useState(1)
@@ -98,7 +97,7 @@ function Desk({ image, catalog, openEvidence }) {
   }
 
   return <>
-  <ImageAgent editor={editor} geometry={geometry} scale={scale} catalog={catalog} open={openEvidence} />
+  <ImageAgent editor={editor} geometry={geometry} scale={scale} catalog={catalog} narrow={narrow} />
   <div className="workspace">
     <section className="card">
       <div className="row">
@@ -182,8 +181,7 @@ function Desk({ image, catalog, openEvidence }) {
   </>
 }
 
-export default function Ultrasound({ catalog, open: openEvidence }) {
-  const [review, setReview] = useState(false)
+export default function Ultrasound({ catalog, narrow }) {
   const [photo, setPhoto] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -219,12 +217,9 @@ export default function Ultrasound({ catalog, open: openEvidence }) {
     <div className="intro">
       <div>
         <h1>超声原图</h1>
-        <p>请使用脱敏图片。查看和量距在浏览器内完成，自动分割由本机服务处理。</p>
+        <p>请使用脱敏图片，影像分析在本机完成。</p>
       </div>
       <div className="actions">
-        <button className="secondary" aria-expanded={review} onClick={() => setReview(!review)}>
-          {review ? '收起核对' : 'C-TIRADS 核对'}
-        </button>
         <input ref={input} hidden type="file" aria-label="选择超声图片" accept="image/png,image/jpeg"
           onChange={e => {open(e.target.files[0]); e.target.value = ''}} />
         {photo && <button className="secondary" onClick={() => setPhoto(null)}>移除图片</button>}
@@ -234,14 +229,13 @@ export default function Ultrasound({ catalog, open: openEvidence }) {
       </div>
     </div>
     <Notice text={error && photo ? error + ' 当前仍显示上一张图片。' : error} />
-    <RuleCheck key={'rules-' + (photo?.id || 0)} visible={review} catalog={catalog} open={openEvidence} />
-    {photo ? <Desk key={photo.id} image={photo.image} catalog={catalog} openEvidence={openEvidence} /> :
+    {photo ? <Desk key={photo.id} image={photo.image} catalog={catalog} narrow={narrow} /> :
       <section className="card us-empty">
         <button disabled={busy} onClick={() => input.current.click()}>
           <ImagePlus /><strong>{busy ? '正在读取…' : '点击选择或将超声原图拖到这里'}</strong>
           <span>PNG / JPG · 单张不超过 16 MiB</span>
         </button>
-        <p>打开后可用影像助手安排分割、测量、特征提取和本地指南检索。</p>
+        <p>打开图片后，框选目标即可一键分割、测量和提取特征。</p>
       </section>}
   </div>
 }

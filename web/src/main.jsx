@@ -35,6 +35,7 @@ function App() {
   const [catalog, setCatalog] = useState(null)
   const [catalogError, setCatalogError] = useState('')
   const [scope, setScope] = useState({ collection: '', source: '' })
+  const [imageSearch, setImageSearch] = useState(null)
   const [revision, setRevision] = useState(0)
   const managed = !!health?.managed
   const enabled = pages.filter(([key]) => key === 'benchmark' ? health?.benchmark : key !== 'documents' || managed)
@@ -42,6 +43,7 @@ function App() {
     try {
       const data = await request('/documents')
       setCatalog(data)
+      setImageSearch(null)
       setScope((previous) => {
         if (!previous.collection && !previous.source) return previous
         const valid = data.documents.some((d) =>
@@ -56,7 +58,8 @@ function App() {
     }
   }
   useEffect(() => { if (managed) refresh() }, [managed])
-  function narrow(scope) {
+  function narrow(scope, search = null) {
+    setImageSearch(search && { ...search, scope })
     setScope(scope)
     location.hash = 'library'
   }
@@ -133,6 +136,7 @@ function App() {
               <div key={key} hidden={page !== key}>
                 <Component open={setId} managed={managed} catalog={catalog} refresh={refresh} localModel={health?.model_present}
                   catalogError={catalogError} scope={scope} setScope={setScope} narrow={narrow}
+                  imageSearch={key === 'library' && imageSearch?.scope === scope ? imageSearch : null}
                   key={key === 'library' || key === 'benchmark' ? revision : key} />
               </div>
             ),
@@ -152,6 +156,7 @@ function App() {
           </p>
           <p>请按源图像核对尺寸。行、列间距都填入后才换算面积。点击「查阅手册依据」核对当前规则。</p>
           <h3>超声原图</h3>
+          <p>「一键分析」可直接分割、测量和提取特征。已有掩膜会自动复用。需要查资料时，展开「自定义任务」，选择检索后到「知识检索」查看结果。</p>
           <p>选择脱敏 PNG 或 JPG，在同一画面点两下量距。默认只显示像素。仅在确认图像等比例且参考线的实际长度已知时使用标定。关闭或刷新页面会清空图片和标记。</p>
           <p>点击「框选区域」并在图上拖出矩形。保留少量周边，点击「自动分割」，向本机提交选区灰度缩略图和原图尺寸。未框选时使用整张图。</p>
           <p>拖动阈值，点击「查看原图」对照轮廓。用「补画」或「擦除」修正，再次点击同一工具退出。「撤销修正」只撤销画笔操作。下载的黑白掩膜与原图等大，可供「影像测量」使用。未安装模型时也能导入已有掩膜修正。</p>

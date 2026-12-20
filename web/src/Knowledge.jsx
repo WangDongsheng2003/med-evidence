@@ -27,7 +27,7 @@ function Examples({ select }) {
   )
 }
 
-export function Library({ open, managed, catalog, scope, setScope, catalogError }) {
+export function Library({ open, managed, catalog, scope, setScope, catalogError, imageSearch }) {
   const [question, setQuestion] = useState('')
   const [k, setK] = useState(3)
   const [busy, setBusy] = useState(false)
@@ -36,10 +36,14 @@ export function Library({ open, managed, catalog, scope, setScope, catalogError 
   const active = useRef(0)
   useEffect(() => {
     active.current++
-    setResult(null)
+    if (imageSearch) {
+      setQuestion(imageSearch.question)
+      setK(imageSearch.k)
+    }
+    setResult(imageSearch?.result || null)
     setError('')
     setBusy(false)
-  }, [scope])
+  }, [scope, imageSearch])
   async function run(text) {
     if (!text.trim() || busy) return
     const id = ++active.current

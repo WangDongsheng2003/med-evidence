@@ -3,6 +3,13 @@
 .ia-form {flex: 1.32}
 .ia-title, .ia-buttons, .ia form {display: flex; align-items: center; gap: 10px; flex-wrap: wrap}
 .ia-title {justify-content: space-between}
+.ia-quick {flex-direction: column}
+.ia-quick .ia-form {padding: 13px 22px}
+.ia-quick .ia-title {gap: 16px}
+.ia-quick .ia-title span {flex: 1}
+.ia-summary {display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 22px; padding: 12px 22px; background: #eff9f8; border-top: 1px solid #daeceb}
+.ia-summary strong {color: #08615b}
+.ia-summary span {color: #254652; font-variant-numeric: tabular-nums; font-size: 14px}
 .ia form textarea {flex: 1 1 260px; min-width: 0; line-height: 1.5; resize: vertical}
 .ia form button {flex: 0 1 auto}
 .ia span, .ia p {font-size: 13px; color: #536b7c}
@@ -20,6 +27,10 @@
   .ia-result {border-left: none; border-top: 1px solid #daeceb}
 }
 @media (max-width: 560px) {
+  .ia-quick .ia-title {gap: 8px 12px}
+  .ia-quick .ia-title span {order: 1; flex-basis: 100%}
+  .ia-quick .ia-title .primary {padding: 0 12px}
+  .ia-quick .ia-form, .ia-summary {padding: 12px 15px}
   .ia-form, .ia-result {padding: 15px}
   .ia form button {flex: 1}
   .ia .secondary {flex: 1 1 40%}
