@@ -11,12 +11,31 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import agent, library, measurement, qa, sessions
+from . import agent, library, measurement, qa, report_tools, sessions
 from .index import search_index
 from .timed_chat import TimedChat
 
 SessionName = Annotated[str, Field(pattern=r"^[\w-]{1,64}$")]
 Page = Annotated[int, Field(ge=1)]
+
+
+class ReportInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    current: str = Field(min_length=1, max_length=report_tools.MAX_TEXT)
+    previous: str = Field(default="", max_length=report_tools.MAX_TEXT)
+    tool: Literal["extract_nodules", "check_report", "compare_reports", "auto"]
+    instruction: str = Field(default="", max_length=200)
+    pairs: list[tuple[Annotated[int, Field(strict=True)], Annotated[int, Field(strict=True)]]] = Field(
+        default_factory=list, max_length=60)
+
+    @model_validator(mode="after")
+    def nonblank(self):
+        if not self.current.strip():
+            raise ValueError("请填写本次报告")
+        if not self.previous.strip():
+            self.previous = ""
+        self.instruction = self.instruction.strip()
+        return self
 
 
 class SearchRequest(BaseModel):
@@ -113,6 +132,35 @@ def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=
     @app.exception_handler(sessions.SessionConflict)
     async def conflict(request, exc):
         return JSONResponse({"detail": "会话或索引已变化，请刷新后重试"}, status_code=409)
+
+    @app.post("/reports/import", summary="读取脱敏报告文本，不写入知识库")
+    def import_report(file: UploadFile):
+        raw = file.file.read(6 * 1024 * 1024 + 1)
+        if len(raw) > 6 * 1024 * 1024:
+            raise HTTPException(413, "单份报告不能超过 6 MiB。")
+        try:
+            with decoding:
+                text = report_tools.read_document(raw)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return JSONResponse(dict(text=text), headers={"Cache-Control": "no-store"})
+
+    @app.post("/reports/run", summary="提取结节、核对报告字段或对比已确认的记录")
+    def run_report(body: ReportInput):
+        tool = body.tool
+        try:
+            if tool == "auto":
+                if not body.instruction or body.pairs:
+                    raise ValueError("请填写任务，配对需在对比页手动确认。")
+                with model_slot():
+                    tool = report_tools.select_tool(body.instruction, worker.complete)
+            data = report_tools.run(body.current, body.previous, tool, body.pairs)
+        except (TimeoutError, ConnectionError, qa.GenerationError, qa.ModelUnavailable) as exc:
+            raise HTTPException(503, "本地模型暂不可用，请手动选择工具。") from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return JSONResponse(dict(data, selected_by="model" if body.tool == "auto" else "user"),
+                            headers={"Cache-Control": "no-store"})
 
     @app.get("/health", summary="检查服务和本地文件状态")
     def health():
