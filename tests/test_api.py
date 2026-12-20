@@ -43,7 +43,8 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         paths = (await self.client.get("/openapi.json")).json()["paths"]
         self.assertEqual(set(paths), {"/health", "/search", "/evidence/{evidence_id}", "/ask",
                                       "/reports/import", "/reports/run", "/segment", "/ultrasound/plan",
-                                      "/agent", "/sessions/{session}/history", "/measure", "/ultrasound/draft"})
+                                      "/agent", "/sessions/{session}/history", "/measure", "/ultrasound/draft",
+                                      "/vision", "/vision/ask"})
         self.worker.complete.assert_not_called()
 
     async def test_image_draft_only_accepts_current_values(self):

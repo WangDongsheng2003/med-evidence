@@ -6,6 +6,7 @@ import MaskLayer from './MaskLayer'
 import { GeometryLines, GeometryPanel, useGeometry } from './GeometryPanel'
 import { FeaturePanel, SpotMarkers } from './FeaturePanel'
 import ImageAgent from './ImageAgent'
+import VisionChat from './VisionChat'
 import { checkFormat, distance, imagePoint, mmPerPixel } from './calipers'
 import './ultrasound.css'
 
@@ -102,7 +103,7 @@ function Desk({ image, catalog, narrow }) {
     <section className="card">
       <div className="row">
         <h2><Scan />图像预览</h2>
-        <span className="small">{image.width} × {image.height} px</span>
+        <VisionChat image={image} editor={editor} geometry={geometry} scale={scale} narrow={narrow} />
       </div>
       <div className="us-frame" ref={frame}>
         <div className="us-plane" style={{width: zoom * 100 + '%'}} onClick={place}>
@@ -121,6 +122,7 @@ function Desk({ image, catalog, narrow }) {
         </div>
       </div>
       <div className="us-bar">
+        <span className="small">{image.width} × {image.height} px</span>
         <button aria-label="缩小原图" disabled={zoom <= 1} onClick={() => changeZoom(zoom - 0.5)}><ZoomOut /></button>
         <button title="恢复初始缩放" onClick={() => changeZoom(1)}>{zoom * 100}%</button>
         <button aria-label="放大原图" disabled={zoom >= 4} onClick={() => changeZoom(zoom + 0.5)}><ZoomIn /></button>

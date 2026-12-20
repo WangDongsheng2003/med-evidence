@@ -86,7 +86,7 @@ export function Library({ open, managed, catalog, scope, setScope, catalogError,
             onChange={(e) => setQuestion(e.target.value)}
           />
           <select aria-label="候选数量" value={k} onChange={(e) => setK(Number(e.target.value))}>
-            {[1, 3, 5, 10].map((i) => (
+            {[1, 2, 3, 5, 10].map((i) => (
               <option key={i} value={i}>
                 前 {i} 条
               </option>

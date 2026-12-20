@@ -1,0 +1,17 @@
+.vision {margin-top: 14px; display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; line-height: 1.55}
+.vision > * {min-width: 0}
+.vision canvas {background: #0b1b22; width: 100%; height: clamp(130px,30vh,280px); object-fit: contain; border-radius: 10px}
+.vision-row, .vision-off {display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px}
+.vision-row span, .vision small {font-size: 13px; color: #536b7c}
+.vision small {white-space: normal; padding: 0; font-weight: 400}
+.vision label {display: inline-flex; align-items: center; gap: 6px}
+.vision input {width: 16px; height: 16px; accent-color: var(--teal); margin: 0}
+.vision-off {background: #fff5e5; border-radius: 9px; padding: 12px; color: #875214}
+.vision textarea {width: 100%; resize: vertical; line-height: 1.6; margin-bottom: 6px}
+.vision-turns {max-height: 26vh; overflow: auto; overflow-wrap: anywhere; padding-right: 4px}
+.vision-turns article {padding: 10px 12px; margin-top: 6px; background: #f2f9f8; border-radius: 9px}
+.vision-turns p {white-space: pre-wrap; margin: 6px 0; line-height: 1.6}
+@media (max-width: 480px) {
+  .vision-row .primary {width: 100%}
+  .vision canvas {height: 21vh}
+}

@@ -35,7 +35,7 @@
 .us-mask .us-buttons {margin-top: 6px; justify-content: space-between}
 .us-frame:has(.us-ink[data-active=true]) {outline: 2px solid var(--teal); outline-offset: -2px}
 .us-bar, .us-reading {display: flex; align-items: center; gap: 14px; padding: 10px 0}
-.us-bar {justify-content: center}
+.us-bar {justify-content: center; flex-wrap: wrap}
 .us-bar button, .us-reading button {padding: 7px; border-radius: 6px; color: #335664}
 .us-bar button:hover, .us-reading button:hover {background: #edf6f6}
 .us-panel {padding: 20px 24px; line-height: 1.65}
