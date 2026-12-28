@@ -4,11 +4,15 @@ async function localRequest(path, signal, body) {
   if (!['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
     throw new Error('请通过本机地址打开工作台。')
   }
+  const timeout=AbortSignal.timeout(body?120000:15000)
   const response = await fetch(path, {
-    method: body ? 'POST' : 'GET', body, signal, mode: 'same-origin', redirect: 'error',
+    method: body ? 'POST' : 'GET', body, signal:signal?AbortSignal.any([signal,timeout]):timeout, mode: 'same-origin', redirect: 'error',
     cache: 'no-store',
     headers: body ? {'Content-Type': 'application/octet-stream', 'X-Med-Evidence': 'local'} : {},
-  }).catch(() => { throw new Error('无法连接本机分割服务。') })
+  }).catch(() => {
+    signal?.throwIfAborted()
+    throw new Error(timeout.aborted?'分割服务响应超时，请检查本机模型。':'无法连接本机分割服务。')
+  })
   if (!response.ok) {
     const data = await response.json().catch(() => null)
     throw new Error(typeof data?.detail === 'string' ? data.detail : '分割接口不可用，请检查工作台版本。')

@@ -17,9 +17,15 @@ api = [
     "pydantic>=2.7,<3",
     "uvicorn>=0.30,<1",
     "python-multipart>=0.0.20,<1",
+    "numpy>=1.26,<3",
+    "nibabel>=5.3,<6",
+    "pydicom>=3.0.1,<4",
+    "Pillow>=11,<13",
     "PyMuPDF>=1.24.4",
+    "reportlab>=4.2,<5",
 ]
-test = ["httpx>=0.27,<1"]
+slides = ["openslide-python>=1.4,<2", "openslide-bin>=4.0,<5"]
+test = ["httpx>=0.27,<1", "tifffile>=2024.8,<2027", "pypdf>=5,<7"]
 qa = ["llama-cpp-python==0.3.18"]
 vector = [
     "numpy>=1.26,<3",
@@ -33,4 +39,4 @@ fixtures = ["reportlab>=4"]
 packages = ["med_evidence"]
 
 [tool.setuptools.package-data]
-med_evidence = ["_web/*", "_web/assets/*"]
+med_evidence = ["capabilities.json", "recognize.ps1", "_web/*", "_web/assets/*"]

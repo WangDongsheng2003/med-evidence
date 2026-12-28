@@ -36,16 +36,69 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.form = {"height": 32, "width": 32}
         self.files = {"mask": ("test.png", (EXAMPLES / "mask.png").read_bytes(), "image/png")}
 
+    async def test_box_segment_guards_and_original_size(self):
+        from io import BytesIO
+        from PIL import Image
+        from med_evidence import box_segment as box
+        frame = BytesIO()
+        Image.new("RGB", (40, 30)).save(frame, "PNG")
+        url = "/assistant/box?x=2&y=3&w=20&h=12"
+        headers = {"X-Med-Evidence": "local", "Content-Type": "image/png"}
+        async def send(path=url, data=frame.getvalue()):
+            return await self.client.post(path, headers=headers, content=data)
+        self.assertEqual((await self.client.post(url)).status_code, 403)
+        self.assertEqual((await send(data=b"bad")).status_code, 422)
+        self.assertEqual((await send(url.replace("w=20", "w=40"))).status_code, 422)
+        with patch.object(box, "status", return_value="缺少权重"):
+            self.assertEqual((await send()).status_code, 503)
+        with patch.object(box, "LIMIT", 2):
+            self.assertEqual((await send()).status_code, 413)
+
+        def run(folder, coords):
+            self.assertEqual(coords, (0.05, 0.1, 0.55, 0.5))
+            with Image.open(folder / "input.png") as source:
+                self.assertEqual(source.size, (40, 30))
+                source.save(folder / "overlay.png")
+            mask = Image.new("L", (40, 30))
+            mask.paste(255, (5, 6, 15, 12))
+            mask.save(folder / "mask.png")
+
+        with TemporaryDirectory() as tmp, patch.object(box, "ROOT", Path(tmp)), \
+                patch.object(box, "status", return_value=""), patch.object(box, "invoke", side_effect=run):
+            result = await send()
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json()["area_pixels"], 60)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+            with patch.object(box, "invoke", side_effect=OSError("private path")):
+                failure = await send()
+                self.assertEqual(failure.status_code, 503)
+                self.assertNotIn("private path", failure.text)
+                self.assertEqual(list(Path(tmp).iterdir()), [])
+
     async def test_status_schema_docs_and_shutdown(self):
         self.assertEqual((await self.client.get("/health")).json(),
                          dict(status="ok", index_present=True, model_present=False))
         self.assertEqual((await self.client.get("/docs")).status_code, 200)
         paths = (await self.client.get("/openapi.json")).json()["paths"]
-        self.assertEqual(set(paths), {"/health", "/search", "/evidence/{evidence_id}", "/ask",
-                                      "/reports/import", "/reports/run", "/segment", "/ultrasound/plan",
+        self.assertEqual(set(paths), {"/health", "/health/ready", "/search", "/evidence/{evidence_id}", "/ask",
+                                      "/reports/import", "/reports/scan", "/reports/run", "/segment", "/ultrasound/plan",
                                       "/agent", "/sessions/{session}/history", "/measure", "/ultrasound/draft",
-                                      "/vision", "/vision/ask", "/assistant/next"})
+                                      "/vision", "/vision/ask", "/assistant/next", "/assistant/tools",
+                                      "/assistant/studies","/assistant/studies/render","/assistant/studies/close","/assistant/slide-fields",
+                                      "/assistant/pathology-block",
+                                      "/assistant/route", "/assistant/box"})
         self.worker.complete.assert_not_called()
+
+    async def test_block_route_requires_local_binary_data(self):
+        url="/assistant/pathology-block"
+        invalid=b"not a tissue field"
+        self.assertEqual((await self.client.post(url,content=invalid)).status_code,403)
+        headers={"X-Med-Evidence":"local"}
+        self.assertEqual((await self.client.post(url,content=invalid,headers=headers)).status_code,415)
+        headers["Content-Type"]="application/octet-stream"
+        res=await self.client.post(url,content=invalid,headers=headers)
+        self.assertEqual(res.status_code,422)
+        self.assertNotIn(invalid,res.content)
 
     async def test_next_action_rejects_unapproved_inputs(self):
         body = dict(kind="image", question="观察图像", approved=["vision"])

@@ -96,7 +96,37 @@ def _result(data):
     return data
 
 
-def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=1, catalog=None, report=None):
+def mount_report_import(app, decoding):
+    @app.post("/reports/scan", summary="本机识别扫描件，返回待确认的文字")
+    def scan_report(file: UploadFile):
+        from .report_scan import scan
+        raw = file.file.read(6 * 1024 * 1024 + 1)
+        if len(raw)>6 * 1024 * 1024:
+            raise HTTPException(413,"扫描件上限为 6 MiB。")
+        if not decoding.acquire(blocking=False):
+            raise HTTPException(429,"正在处理其他资料，请稍后再试。")
+        try:
+            return JSONResponse(scan(raw),headers={"Cache-Control":"no-store"})
+        except ValueError as exc:
+            raise HTTPException(422,str(exc)) from None
+        finally:
+            decoding.release()
+
+    @app.post("/reports/import", summary="读取脱敏报告文本，不写入知识库")
+    def import_report(file: UploadFile):
+        raw = file.file.read(6 * 1024 * 1024 + 1)
+        if len(raw) > 6 * 1024 * 1024:
+            raise HTTPException(413, "单份报告不能超过 6 MiB。")
+        try:
+            with decoding:
+                text = report_tools.read_document(raw)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return JSONResponse(dict(text=text), headers={"Cache-Control": "no-store"})
+
+
+def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=1, catalog=None, report=None,
+               require_model=False):
     worker = TimedChat(llm, timeout)
     generation = Lock()
     decoding = Lock()
@@ -110,7 +140,9 @@ def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=
 
     app = FastAPI(title="MedEvidence", version="0.1.0", lifespan=lifespan, redoc_url=None,
                   description="本地合成示例。先试检索，再按 evidence_id 回读原文。")
-    segmentation.mount(app, Path("local/segmentation"))
+    from . import studies
+    mask_ready = segmentation.mount(app, Path("local/segmentation"))
+    study_sessions = studies.mount(app, db, llm, mask_ready)
     vision.mount(app, db, search, catalog is not None)
     assistant.mount(app)
 
@@ -143,17 +175,7 @@ def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=
     async def conflict(request, exc):
         return JSONResponse({"detail": "会话或索引已变化，请刷新后重试"}, status_code=409)
 
-    @app.post("/reports/import", summary="读取脱敏报告文本，不写入知识库")
-    def import_report(file: UploadFile):
-        raw = file.file.read(6 * 1024 * 1024 + 1)
-        if len(raw) > 6 * 1024 * 1024:
-            raise HTTPException(413, "单份报告不能超过 6 MiB。")
-        try:
-            with decoding:
-                text = report_tools.read_document(raw)
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        return JSONResponse(dict(text=text), headers={"Cache-Control": "no-store"})
+    mount_report_import(app,decoding)
 
     @app.post("/ultrasound/plan", summary="仅根据任务文字规划本机影像工具")
     def plan_image(body: ImageInstruction):
@@ -196,10 +218,27 @@ def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=
     def health():
         status = dict(status="ok", index_present=db.is_file(), model_present=llm.is_file())
         if catalog is not None:
-            status["managed"] = True
+            status.update(managed=True, intent_routing=True)
             if report is not None:
                 status["benchmark"] = True
         return status
+
+    @app.get("/health/ready",summary="检查工作台就绪状态和本机模型")
+    def readiness(models: bool = False):
+        from importlib.util import find_spec
+        from . import runtime_config
+        readable, detail = runtime_config.inspect_index(db)
+        generator = runtime_config.gguf(llm) and find_spec("llama_cpp") is not None
+        usable = readable and (generator or not require_model)
+        result = dict(service="med-evidence",ready=usable,managed=catalog is not None,
+                      index=readable,index_note=detail,generator=generator,require_model=require_model)
+        if models:
+            try:
+                vision.check()
+                result.update(vision=True,vision_note="接口、模型标识和视觉能力检查通过。")
+            except vision.Unavailable as exc:
+                result.update(vision=False,vision_note=str(exc))
+        return JSONResponse(result,status_code=200 if usable else 503,headers={"Cache-Control":"no-store"})
 
     @app.post("/search", summary="检索手册片段")
     def find(body: FilteredSearch):
@@ -279,6 +318,10 @@ def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=
     if catalog is not None:
         from .catalog import mount
         from .streaming import mount_qa
+        from . import collaboration, dialogue, mdt
+        mdt.mount(app, study_sessions, db=db, search=search)
+        dialogue.mount(app)
+        collaboration.mount(app, db)
         mount(app, catalog)
         mount_qa(app, db, worker, model_slot, search, retries)
         if report is not None:

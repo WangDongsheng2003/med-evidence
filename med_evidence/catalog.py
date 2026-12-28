@@ -59,16 +59,20 @@ def _source(db, key):
     return _filename(names[0])
 
 
+def scope_keys(db, collection, source):
+    return [r[0] for r in db.execute(
+        """SELECT hash FROM catalog WHERE (?='' OR hash=?)
+           AND (?='' OR json_extract(metadata, '$.collection')=?)""",
+        (source, source, collection, collection))]
+
+
 def restrict(search, collection, source):
     """Resolve the filter on the very same SQLite snapshot as the ranking."""
     if not (source or collection):
         return search
 
     def scoped(db, query, k):
-        keys = [r[0] for r in db.execute(
-            """SELECT hash FROM catalog WHERE (?='' OR hash=?)
-               AND (?='' OR json_extract(metadata, '$.collection')=?)""",
-            (source, source, collection, collection))]
+        keys = scope_keys(db, collection, source)
         if not keys:
             return []
         return search(db, query, k, scope=json.dumps(keys))
@@ -88,6 +92,14 @@ class Catalog:
             for item in json.loads(seed.read_text(encoding="utf-8-sig")):
                 values = {k: item[k] for k in Metadata.model_fields if item.get(k) is not None}
                 defaults[item["sha256"]] = Metadata(**values)
+        # An already populated catalog needs no writes on workbench startup.
+        with library._snapshot(path) as db:
+            self._check_root(db)
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='catalog'").fetchone():
+                missing = db.execute("""SELECT 1 FROM sources LEFT JOIN catalog USING(hash)
+                                        WHERE catalog.hash IS NULL LIMIT 1""").fetchone()
+                if not missing:
+                    return
         with library._snapshot(path, mode="rw") as db:
             self._check_root(db)
             db.execute("""CREATE TABLE IF NOT EXISTS catalog(

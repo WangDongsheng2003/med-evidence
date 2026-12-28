@@ -26,3 +26,4 @@ local/
 *.nii.gz
 *.jsonl
 *.log
+*.case-key

@@ -1,6 +1,6 @@
 export async function streamQA(body, key, signal, update) {
   const headers = { 'Content-Type': 'application/json', 'X-Med-Evidence': 'local' }
-  if (body.provider === 'deepseek' && body.confirmation) headers['X-DeepSeek-Key'] = key
+  if (body.provider === 'deepseek' && body.confirmation && key) headers['X-DeepSeek-Key'] = key
   const response = await fetch('/qa/stream', {
     method: 'POST', headers, body: JSON.stringify(body), signal, redirect: 'error', mode: 'same-origin',
   })
@@ -27,9 +27,30 @@ export async function streamQA(body, key, signal, update) {
   }
 }
 
-export async function request(path, body, method, signal) {
+// Apply deadlines to bounded local tool calls only. Never replay a chat, a case or an export.
+const toolTimeouts=new Map([
+  ['/reports/import',30000],['/reports/run',30000],['/search',60000],
+  ['/assistant/next',30000],['/assistant/intent',25000],['/assistant/summary',25000],
+  ['/assistant/mdt/assign',30000],['/assistant/box',180000],['/vision/ask',165000],
+])
+
+export async function readTool(path,body,signal,beforeRetry) {
+  if (!['/reports/import','/search'].includes(path)) throw new Error('仅允许重试文档读取和本地检索。')
+  try {
+    return await request(path,body,'POST',signal)
+  } catch (error) {
+    signal?.throwIfAborted()
+    if (![429,502,503,504].includes(error.status) && !error.disconnected) throw error
+    await beforeRetry?.()
+    await new Promise(resolve=>setTimeout(resolve,250))
+    signal?.throwIfAborted()
+    return request(path,body,'POST',signal)
+  }
+}
+
+export async function request(path, body, method, signal, key) {
   const options =
-    body instanceof FormData
+    body instanceof FormData || body instanceof Blob
       ? { method: 'POST', body }
       : body
         ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
@@ -38,17 +59,32 @@ export async function request(path, body, method, signal) {
     options.method = method
     options.headers = { ...options.headers, 'X-Med-Evidence': 'local' }
   }
-  if (signal) Object.assign(options, {signal, mode: 'same-origin', redirect: 'error'})
-  const response = await fetch(path, options).catch(() => {
-    throw new Error('无法连接本地服务，请检查服务是否正在运行。')
-  })
-  const data = await response.json().catch(() => null)
+  if (key && path === '/assistant/chat') options.headers['X-DeepSeek-Key'] = key
+  const limit=toolTimeouts.get(path.split('?')[0])
+  const timer=limit && AbortSignal.timeout(limit)
+  if (signal || key || timer) Object.assign(options, {
+    signal:timer && signal?AbortSignal.any([signal,timer]):timer || signal, mode:'same-origin',redirect:'error'})
+  signal?.throwIfAborted()
+  let response, data
+  try {
+    response=await fetch(path,options)
+    data=await response.json().catch(()=>null)
+    options.signal?.throwIfAborted()
+  } catch {
+    signal?.throwIfAborted()
+    if (timer?.aborted) throw Object.assign(new Error('本机工具响应超时，请缩小输入后重试。'),{timedOut:true})
+    throw Object.assign(new Error('无法连接本地服务，请检查服务是否正在运行。'),{disconnected:true})
+  }
+  if (limit && response.ok && data==null) throw new Error('本机工具未返回有效结果。')
   if (!response.ok && !data?.measurement) {
     const message = typeof data?.detail === 'string' ? data.detail : data?.answer
-    throw new Error(
+    const error = new Error(
       message ||
         (response.status === 422 ? '请检查输入格式和取值范围。' : '请求失败 · HTTP ' + response.status),
     )
+    error.status=response.status
+    error.invalidOutput=response.headers?.get('X-Model-Failure')==='response'
+    throw error
   }
   return data
 }

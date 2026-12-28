@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 
@@ -26,6 +27,10 @@ try {
     }
     if (req.method() === 'POST') calls.push(pathname)
     if (pathname === '/reports/import') return json({text:'示例\n面积数据以原图为准。'})
+    if (pathname === '/assistant/box') {
+      const mask = readFileSync(new URL('../../examples/mask.png',import.meta.url),'base64')
+      return json({mask,overlay:mask,area_pixels:100})
+    }
     if (pathname === '/segment') {
       if (req.method() === 'GET') return json({ready:true,size:224})
       const scores = new Float32Array(224*224)
@@ -38,7 +43,8 @@ try {
       return json({answer:'已观察',hits:[]})
     }
     if (pathname === '/search') {
-      if (calls.filter(path => path === pathname).length===1) return route.fulfill({status:503,json:{detail:'离线'}})
+      // Both the first lookup and its one automatic retry must fail before manual retry.
+      if (calls.filter(path => path === pathname).length<=2) return route.fulfill({status:503,json:{detail:'离线'}})
       return json({hits:[]})
     }
     if (req.method()==='POST') return route.abort()
@@ -60,7 +66,7 @@ try {
   assert.deepEqual(calls,['/reports/import'])
   await file.setInputFiles(fileURLToPath(new URL('../../examples/mask.png',import.meta.url)))
   await question.fill('帮我测量大小')
-  await page.getByText(/通用看图不提供测量/).waitFor()
+  await page.getByText(/通用看图需要先框选目标/).waitFor()
   await submit('描述图片')
   await submit('再描述一遍')
   await page.getByLabel('资料类型').selectOption('thyroid')
@@ -71,11 +77,32 @@ try {
   await page.mouse.move(box.x+box.width-2,box.y+box.height-2)
   await page.mouse.up()
   await click('使用选区')
+  await submit('框选分割并测量大小')
+  await page.getByText(/面积 100 px²/).waitFor()
+  await submit('测量框选结果')
+  assert.equal(await page.locator('article').last().locator('.box-result line').count(),2)
+  await submit('沿用结果生成观察草稿，不查文献')
+  const record=page.locator('article').last()
+  assert.match(await record.innerText(),/面积 100 px²/)
+  assert.match(await record.locator('.box-report').innerText(),/特征\s+高宽比 1，灰度均值 255/)
+  const exportButton=record.getByRole('button',{name:'导出观察草稿'})
+  assert.ok(await exportButton.isDisabled())
+  await record.getByRole('checkbox').check()
+  assert.ok(await exportButton.isEnabled())
+  const fileReady=page.waitForEvent('download')
+  await exportButton.click()
+  const saved = await fileReady
+  assert.equal(saved.suggestedFilename(),'影像观察草稿.txt')
+  const report = readFileSync(await saved.path(),'utf8')
+  assert.match(report,/中心长短径 10 × 10 px，面积 100 px²/)
+  assert.doesNotMatch(report,/base64|背景原文|mask\.png/)
+  assert.equal(calls.filter(path=>path==='/assistant/box').length,1)
   await submit('分割并测量大小，查找相关指南')
+  assert.equal(calls.filter(path=>path==='/search').length,2)
   await click('重试未完成步骤')
   await page.getByText(/未检索到相关原文/).waitFor()
   await submit('再测量大小')
-  assert.deepEqual(calls,['/reports/import','/vision/ask','/vision/ask','/segment','/search','/search','/search'])
+  assert.deepEqual(calls,['/reports/import','/vision/ask','/vision/ask','/assistant/box','/segment','/search','/search','/search','/search'])
   for (const width of [360,820,1280,1440]) {
     await page.setViewportSize({width,height:850})
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))

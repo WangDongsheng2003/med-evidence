@@ -16,8 +16,14 @@ services:
       - /tmp:size=96m,mode=1777
     volumes:
       - demo-data:/data
+    restart: "on-failure:3"
+    stop_grace_period: 25s
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "3"
     healthcheck:
-      test: ["CMD", "python", "-c", "import json, urllib.request as u; r=json.load(u.urlopen('http://127.0.0.1:8000/health', timeout=3)); assert r['index_present'] and r['status']=='ok'"]
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/ready',timeout=3).close()"]
       interval: 15s
       timeout: 5s
       start_period: 10s

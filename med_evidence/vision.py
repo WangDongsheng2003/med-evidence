@@ -1,6 +1,7 @@
 """Optional single-image Q&A using a fixed, loopback-only inference service."""
 import base64
 import binascii
+from contextvars import ContextVar
 from http.client import HTTPConnection, HTTPException as ProtocolError
 import json
 import re
@@ -12,12 +13,12 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from . import library
+from . import library, runtime_config
 from .image_draft import DraftInput
 
 SIDE = 672
 LIMIT = SIDE * SIDE * 4 + 65536
-MODEL = "med-evidence-vision"
+MODEL = runtime_config.VISION_NAME
 HEADERS = {"Cache-Control": "no-store"}
 
 
@@ -40,30 +41,42 @@ class ImageQuestion(BaseModel):
     lookup: bool = False
 
 
+request_budget = ContextVar("local_model_timeout",default=None)
+
+
 class Unavailable(Exception):
-    pass
+    def __init__(self, *args, transient=True):
+        super().__init__(*args)
+        self.transient = transient
 
 
 def _exchange(path, payload=None, *, timeout=None):
     # No redirects, proxies, configurable URLs or file references.
-    conn = HTTPConnection("127.0.0.1", 8036, timeout=timeout or (150 if payload else 2))
+    seconds = timeout or (150 if payload else 2)
+    config = runtime_config.current()
+    if config.vision=="off":
+        raise Unavailable("当前配置已关闭本机对话和视觉服务。",transient=False)
+    conn = HTTPConnection("127.0.0.1", config.vision_port, timeout=min(seconds,request_budget.get() or seconds))
     try:
         body = json.dumps(payload, ensure_ascii=False).encode() if payload else None
         conn.request("POST" if body else "GET", path, body, {"Content-Type": "application/json"})
         response = conn.getresponse()
         if response.status != 200:
-            raise Unavailable("视觉服务未就绪，请检查模型是否加载完成。")
+            raise Unavailable("视觉服务未就绪，请检查模型是否加载完成。",
+                              transient=response.status in (429,502,503,504))
         raw = response.read(262145)
         if len(raw) <= 262144:
             result = json.loads(raw)
             if isinstance(result, dict):
                 return result
-        raise Unavailable("视觉服务返回格式异常。")
+        raise Unavailable("视觉服务返回格式异常。",transient=False)
     except TimeoutError as exc:
         if not payload:
             raise Unavailable("请先启动本机视觉服务。") from exc
         raise Unavailable("本机视觉服务超时，请缩短问题或稍后重试。") from exc
-    except (OSError, ProtocolError, ValueError, RecursionError) as exc:
+    except (ValueError, RecursionError) as exc:
+        raise Unavailable("视觉服务返回格式异常。",transient=False) from exc
+    except (OSError, ProtocolError) as exc:
         raise Unavailable("请先启动本机视觉服务。") from exc
     finally:
         conn.close()
@@ -145,7 +158,7 @@ def answer(body, db, search, managed):
             return dict(result, answer=observation(text), collection=collection, lookup=body.lookup)
     except (KeyError, IndexError, TypeError):
         pass
-    raise Unavailable("视觉模型未返回完整回答，请把问题拆短后重试。")
+    raise Unavailable("视觉模型未返回完整回答，请把问题拆短后重试。",transient=False)
 
 
 def mount(app, db, search, managed):
@@ -180,6 +193,6 @@ def mount(app, db, search, managed):
             data = await run_in_threadpool(answer, body, db, search, managed)
             return JSONResponse(data, headers=HEADERS)
         except Unavailable as exc:
-            raise HTTPException(503, str(exc)) from exc
+            raise HTTPException(503, str(exc),headers={"X-Model-Failure":"service" if exc.transient else "response"}) from exc
         finally:
             slot.release()

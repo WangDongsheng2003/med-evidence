@@ -44,7 +44,7 @@ def read_document(raw):
         except Exception as exc:
             raise ValueError("请使用可打开、未加密且不超过 12 页的 PDF。") from exc
         if not all(pages):
-            raise ValueError("有页面未提取到文字。扫描件请先在本机完成 OCR，再粘贴并核对全文。")
+            raise ValueError("有页面未提取到文字。请在会诊或报告工具中使用「从扫描件识别文字」，核对后再加入。")
         text = "\n\n".join(pages)
     else:
         try:

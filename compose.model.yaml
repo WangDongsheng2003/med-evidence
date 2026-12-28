@@ -1,6 +1,8 @@
 services:
   workbench:
     image: med-evidence-workbench:cpu
+    environment:
+      MED_REQUIRE_MODEL: "1"
     build:
       args:
         RUNTIME: inference

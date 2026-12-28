@@ -1,21 +1,11 @@
 // Capabilities are explicit. File names, OCR text and model responses cannot register tools.
-export const tools = Object.freeze({
-  answer: {label:'文献问答', kinds:['none']},
-  read: {label:'读取文字', kinds:['document','report']},
-  passages: {label:'定位原句', kinds:['document','report'], needs:['read']},
-  report: {label:'提取并核对字段', kinds:['report'], needs:['read']},
-  segment: {label:'分割候选区域', kinds:['thyroid']},
-  measure: {label:'测量与特征', kinds:['thyroid'], needs:['segment']},
-  search: {label:'检索知识库', kinds:['none','document','report','image','thyroid']},
-  refine: {label:'补查原文', kinds:['none','document','report','image','thyroid'], needs:['search']},
-  draft: {label:'观察草稿', kinds:['thyroid'], needs:['measure']},
-  vision: {label:'看图问答', kinds:['image','thyroid']},
-})
+import registry from '../../med_evidence/capabilities.json' with { type:'json' }
+export const tools = Object.freeze(registry)
 
 export function orderSteps(kind, targets) {
   const steps = []
   function add(id) {
-    if (!Object.hasOwn(tools, id) || !tools[id].kinds.includes(kind)) {
+    if (!Object.hasOwn(tools, id) || tools[id].mdt || !tools[id].kinds.includes(kind)) {
       throw new Error('当前资料不支持该工具。')
     }
     if (steps.includes(id)) return
@@ -23,6 +13,7 @@ export function orderSteps(kind, targets) {
     steps.push(id)
   }
   targets.forEach(add)
+  if (steps.includes('box') && steps.includes('segment')) throw new Error('一次只使用一种分割方式。')
   return steps
 }
 
@@ -33,31 +24,60 @@ export function planTask(kind, question, cached = {}, suggested = null) {
   if (/确诊|良恶性|诊断一下|开药|治疗方案|判断.*恶性|自动分级/.test(q))
     throw new Error('仅支持资料整理、影像观察和原文核对。请改为描述或检索任务。')
   const noSearch = /(?:别|不要|不用|无需|不必|不)(?:再)?(?:查|搜|检索|参考|找)/.test(q)
-  const lookup = !noSearch && /指南|文献|依据|知识库|检索|查找(?!文中)|查阅|查一下|搜一下/.test(q)
+  const joint = kind !== 'none' && /协同分析|协作复核|联合复核/.test(q)
+  const lookup = !noSearch && (joint || /指南|文献|依据|知识库|检索|查找(?!文中)|查阅|查一下|搜一下/.test(q))
   const onlySearch = !noSearch && /(?:只|仅)(?:需|要)?(?:查|搜|检索|找)/.test(q) && !/原句|文中|附件/.test(q)
-  const noMask = /(?:别|不要|不用|无需|不必|不)(?:再|重新|自动)?分割|仅用现有掩膜/.test(q)
-  const measure = /测量|量一下|测一下|量一量|多大|大小|面积|长短径|提取.*特征|灰度均值/.test(q)
-    && !/(?:不要|不用|无需|不必|不)测/.test(q)
-  const segment = !noMask && /分割|勾画/.test(q)
-  const describe = /描述|看图|解释|画面|观察(?!草稿|记录)|图中|分析|解读|总结/.test(q)
+  const noMask = /(?:别|不要|不用|无需|不必|不)(?:再|重新|自动)?(?:框选|通用)?分割|仅用现有掩膜/.test(q)
+  const noMeasure = /(?:不要|不用|无需|不必|不|别)(?:再)?测/.test(q)
+  const measure = !noMeasure && /测量|量一下|测一下|量一量|多大|大小|面积|尺寸|长短径|长径|短径|提取.*特征|灰度均值|高宽比/.test(q)
+  const segment = !noMask && /分割|勾画|圈出来|圈出|勾勒轮廓/.test(q) && !/不要圈|不用圈/.test(q)
+  const describe = /描述|看图|解释|画面|观察(?!草稿|记录)|图中|分析|解读|总结/.test(q) || (joint && !measure)
   if (onlySearch) return ['search']
+  if (['image','thyroid','study'].includes(kind) && !measure && !segment &&
+      /识别.*(模态|影像类型|部位|视图)|什么(模态|影像类型)|什么类型的(影像|图片)|是(不是)?(超声|CT|MRI|X光)/i.test(q))
+    return ['route']
+  if (kind==='study') {
+    if (measure || segment || /生成报告/.test(q))
+      throw new Error('请在智能助手中选择单层并框选目标，再点「框选分割并测量」。整套序列分析请用 MDT 会诊。')
+    const targets = []
+    if (/质量|检查|间距|缺层|层厚|异常层/.test(q)) targets.push('quality')
+    if (/多层|多张|拼图|组图|对照|九宫格/.test(q)) targets.push('montage')
+    else if (/预览|第\d+|显示|渲染/.test(q)) targets.push('slice')
+    if (lookup) targets.push('search')
+    if (describe) targets.push('vision')
+    return orderSteps(kind,targets.length ? targets : ['series'])
+  }
   if (/^(不要|不用|无需|不必|别|不)(再|重新|自动)?分割[。！]?$/.test(q))
     throw new Error('未安排分割。请补充需要执行的任务。')
   if (kind === 'none') {
     if (!lookup && /这张|这幅|图中|图片里|这份报告|帮我分割/.test(q))
       throw new Error('请先添加要处理的图片或报告。')
-    return [lookup && /检索|查找|搜一下|查阅/.test(q) ? 'search' : 'answer']
+    const wantsAnswer = /解释|回答|总结|如何|什么|为什么|怎么|区别|定义/.test(q)
+    return [lookup && !wantsAnswer && /检索|查找|搜一下|查阅/.test(q) ? 'search' : 'answer']
   }
   if (kind === 'document' || kind === 'report') {
     if (/两次|两份|上次报告|复查对比/.test(q)) throw new Error('请在「报告工具」导入两份报告，人工核对并配对。')
     if (kind === 'document' && /核对字段|报告缺|提取结节/.test(q))
       throw new Error('如为甲状腺超声报告，请先选择对应的资料类型。')
-    const searchLibrary = lookup && (!/附件|原句|文中/.test(q) || /知识库|相关指南|相关文献/.test(q))
+    const searchLibrary = lookup && (joint || !/附件|原句|文中/.test(q) || /知识库|相关指南|相关文献/.test(q))
     return orderSteps(kind, [kind === 'report' ? 'report' : 'passages', ...(searchLibrary ? ['search'] : [])])
   }
-  const draft = /草稿|观察记录|(?:生成|撰写|整理|输出|写一份|出一份).{0,8}报告/.test(q) &&
-    !/(?:不要|不必|不用|无需|别)(?:生成|写|出)?(?:报告|草稿|观察记录)/.test(q)
-  if (draft && kind !== 'thyroid') throw new Error('观察草稿需要甲状腺超声图和有效的测量结果。')
+  const draft = /草稿|观察记录|观察报告|(?:生成|撰写|整理|输出|写一份|出一份|写个|出个).{0,8}报告/.test(q) &&
+    !/(?:不要|不必|不用|无需|别|不)(?:生成|写|出)?(?:影像|观察|结构化)*(?:报告|草稿|观察记录)/.test(q)
+  if (draft && noMeasure) throw new Error('观察草稿需要测量结果，本轮已排除测量。')
+  const boxGoal = /框选分割|通用分割|按框|选区分割|框选结果|框选掩膜/.test(q)
+  const previousBox = cached.box && !cached.segment && !segment && !/专用|专科/.test(q)
+  const useBox = boxGoal || (segment && /框选/.test(q)) || previousBox ||
+    (kind==='image' && (segment || cached.roi))
+  if (useBox && (segment || measure || draft)) {
+    if (noMask && !cached.box) throw new Error('尚无框选掩膜，本轮已排除分割。')
+    if (!segment && !cached.box && !cached.roi) throw new Error('尚无框选掩膜，请先框选目标并执行分割。')
+    return orderSteps(kind,[measure || draft ? 'box_measure' : 'box', ...(lookup ? ['search'] : []),
+      ...(draft ? ['box_draft'] : [])])
+  }
+  if (draft && kind !== 'thyroid') throw new Error('请先框选目标生成影像观察草稿。甲状腺超声可选择专用流程。')
+  if (noMask && /框选分割|通用分割/.test(q) && !lookup && !describe)
+    throw new Error('未安排分割。请补充需要执行的任务。')
   const targets = []
   if (suggested) {
     if (kind !== 'thyroid' || !Array.isArray(suggested.tools) || !suggested.tools.length ||
@@ -66,7 +86,7 @@ export function planTask(kind, question, cached = {}, suggested = null) {
     if (suggested.tools.some(t => t === 'measure' || t === 'features')) targets.push('measure')
     else if (suggested.tools.includes('segment')) targets.push('segment')
   } else if (measure || segment) {
-    if (kind !== 'thyroid') throw new Error('通用看图不提供测量。仅在确认是甲状腺超声时，才可切换资料类型并分割。')
+    if (kind !== 'thyroid') throw new Error('通用看图需要先框选目标，再执行「框选分割并测量大小」。')
     targets.push(measure ? 'measure' : 'segment')
   }
   if (draft) targets.push('draft')
@@ -75,6 +95,35 @@ export function planTask(kind, question, cached = {}, suggested = null) {
   if (lookup || (!noSearch && suggested?.tools.includes('search'))) targets.push('search')
   if ((!targets.length || describe) && !/(?:不要|无需|不用|不)看图/.test(q)) targets.push('vision')
   return orderSteps(kind, [...targets.filter(t => t !== 'draft'), ...(draft ? ['draft'] : [])])
+}
+
+// The model selects goals. Explicit constraints and attachment capabilities win.
+export function routedSteps(kind, question, cached, intent, hasMedicalContext=false) {
+  const base = planTask(kind,question,cached)
+  const q = question.replace(/\s/g,'')
+  if (kind==='study' && base.at(-1)==='series' && ['quality','slice','montage','vision'].includes(intent))
+    return orderSteps(kind,[intent])
+  if (!base.length || base[0] === 'search' && base.length === 1) return base
+  if (kind === 'none') {
+    const greeting = /^(?:你好呀?|您好|哈[喽啰]|早上好|晚上好|谢谢|再见|hello|hi|hey)[!！。？?~～]*$/i.test(q)
+    if (greeting) return ['chat']
+    if (hasMedicalContext && /^(那|它|这|还有|为什么|是否|如何|怎么|请?继续|再说)/.test(q)) return base
+    if (intent === 'attach' && !/如何|怎么|什么|指南|文献|知识库/.test(q))
+      throw new Error('请先添加需要处理的脱敏图片。')
+    if (/医学|指南|文献|知识库|甲状腺|结节|超声|影像|测量|像素|药物|症状|回声|ti.?rads/i.test(q)) return base
+    if (intent === 'chat' || (!intent && /^(你是谁|你能做什么|你可以做什么|介绍一下自己|讲个笑话)[？?。!！]*$/.test(q))) return ['chat']
+    if (intent === 'search' && !/不要|不用|无需|别/.test(q)) return ['search']
+    return base
+  }
+  if (kind==='image' && cached.roi && ['box_measure','box_draft'].includes(intent) &&
+      base.length===1 && base[0]==='vision' && !/不要|别|无需|不用|不必|仅|只|不分割|不测|不生成/.test(q) &&
+      /量量|多宽|多长|记录|报告|尺寸|读数|径线/.test(q))
+    return orderSteps(kind,[intent])
+  if (kind !== 'thyroid' || !['draft','measure','segment'].includes(intent) ||
+      /不要|别|无需|不用|不必|仅|只|不分割|不测/.test(q) ||
+      base.some(k => ['draft','measure','segment','box'].includes(k))) return base
+  const extra = base.filter(k=>k==='search' || (k==='vision' && /描述|观察|看图|分析/.test(q)))
+  return orderSteps(kind,[...extra,intent])
 }
 
 export function answerText(answer) {
@@ -91,6 +140,7 @@ export async function executePlan({kind, question, steps, run, signal, update, p
   const approved = orderSteps(kind, steps.filter(k => k !== 'refine'))
   const values = {}, errors = {}, observations = []
   const pending = new Set(approved)
+  let canSchedule=!!decide
   const result = (id, state, value, error, via) => {
     if (value) values[id] = value
     else errors[id] = error
@@ -109,7 +159,7 @@ export async function executePlan({kind, question, steps, run, signal, update, p
       continue
     }
     const ready = [...pending].filter(id => (tools[id].needs || []).every(dep => values[dep]) &&
-      (id !== 'draft' || pending.size === 1) &&
+      (!['draft','box_draft'].includes(id) || pending.size === 1) &&
       (id !== 'vision' || (!pending.has('measure') && !pending.has('segment'))))
     if (!ready.length) throw new Error('工具依赖不完整，请重新输入任务。')
     const reused = ready.find(id => previous[id])
@@ -118,23 +168,26 @@ export async function executePlan({kind, question, steps, run, signal, update, p
       continue
     }
     let id = pending.has('refine') ? 'refine' : ready[0]
-    let via = 'rule'
-    if (decide && (approved.length > 1 || pending.has('refine'))) {
+    // Empty retrieval has exactly one permitted retry. Keep the shared model
+    // slot free for the concurrent image branch.
+    let via = id==='refine' ? 'replan' : 'rule'
+    if (id!=='refine' && canSchedule && ready.length > 1) {
       via = 'fallback'
       try {
         const call = await decide({kind,question,approved,observations})
-        if (call?.action === 'call' && ready.includes(call.name) &&
-            (!pending.has('refine') || call.name === 'refine')) {
+        if (call?.action === 'call' && ready.includes(call.name)) {
           id = call.name
           via = call.via
         }
-      } catch { /* Local server unavailable: keep only already approved actions. */ }
+      } catch { signal.throwIfAborted() }
+      if (via==='fallback') canSchedule=false
     }
     signal.throwIfAborted()
     update(id,'执行中',null,null,via)
     try {
       const value = await run(id,values)
       signal.throwIfAborted()
+      if (value==null) throw new Error('工具未返回有效结果。')
       result(id,'完成',value,null,via)
     } catch (err) {
       signal.throwIfAborted()

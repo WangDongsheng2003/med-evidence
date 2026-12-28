@@ -14,7 +14,23 @@ try {
     const {pathname,origin,searchParams} = new URL(request.url())
     if (origin !== base.origin) return route.abort()
     const json = value=>route.fulfill({json:value})
-    if (pathname === '/health') return json({managed:true,benchmark:true})
+    if (pathname === '/health') return json({managed:true,benchmark:true,intent_routing:true})
+    if (pathname === '/assistant/intent') {
+      const {question} = request.postDataJSON()
+      return json({intent:question==='你好' ? 'chat' : 'answer'})
+    }
+    if (pathname === '/assistant/chat/preview') {
+      const {question,history} = request.postDataJSON()
+      assert.deepEqual(history,[])
+      return json({chat:true,configured:true,model:'test',data:{question,history},confirmation:'chat'})
+    }
+    if (pathname === '/assistant/chat') {
+      const body = request.postDataJSON()
+      assert.equal(body.confirmation,'chat')
+      assert.equal(request.headers()['x-deepseek-key'],undefined)
+      sent.push(body)
+      return json({message:'你好，欢迎使用。'})
+    }
     if (pathname === '/documents') return json({documents:[]})
     if (pathname === '/qa/history') {
       histories.push(searchParams.get('session'))
@@ -66,7 +82,7 @@ try {
   await page.getByRole('button',{name:'执行',exact:true}).waitFor()
   assert.equal(histories.at(-1),sent[0].session)
   await click('对话设置')
-  await page.getByLabel('文献问答模型').selectOption('deepseek')
+  await page.getByLabel('对话模型').selectOption('deepseek')
   await click('载入会话')
   await task.fill('预览测试')
   await click('预览')
@@ -84,6 +100,14 @@ try {
   await page.getByText(/授权样例/).waitFor()
   assert.equal(sent.length,3)
   await click('取消')
+  await task.fill('你好')
+  await click('预览')
+  await page.getByText(/本机加密密钥/).waitFor()
+  assert.equal(await page.getByLabel('DeepSeek API 密钥').count(),0)
+  assert.equal(sent.length,3)
+  await click('确认并发送')
+  await page.getByText('你好，欢迎使用。').waitFor()
+  assert.equal(sent.length,4)
   assert.deepEqual(errors,[])
   console.log('Unified navigation, session restoration, local QA and mocked per-turn cloud consent OK')
 } finally { await browser.close() }

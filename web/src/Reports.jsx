@@ -4,6 +4,7 @@ import { request } from './client'
 import { Notice, Busy } from './shared'
 import { eligible, reportCSV, sample, toolNames } from './report'
 import './reports.css'
+import {ScanImport} from './ScanImport.jsx'
 
 function Editor({ title, text, change, load, disabled, optional }) {
   const input = useRef(null)
@@ -17,6 +18,7 @@ function Editor({ title, text, change, load, disabled, optional }) {
     <textarea value={text} aria-label={title} disabled={disabled} maxLength={24000} spellCheck={false}
       onChange={e => change(e.target.value)} placeholder="粘贴脱敏的超声所见，每行一个结节。请将位置、尺寸和描述放在同一行。"/>
     <div className="row"><small>文字版 PDF / UTF-8 TXT · 最大 6 MiB</small><small>{text.length} 字</small></div>
+    <ScanImport disabled={disabled} title={title} accept={change} label={(text?'替换':'填入')+title}/>
   </section>
 }
 

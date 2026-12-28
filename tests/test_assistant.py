@@ -26,6 +26,21 @@ class AssistantTests(TestCase):
         self.assertEqual(observation["role"], "tool")
         self.assertEqual(observation["tool_call_id"], previous["tool_calls"][0]["id"])
 
+    def test_box_measure_requires_successful_box(self):
+        with self.assertRaises(ValueError):
+            a.Decision(kind="thyroid", question="测量", approved=["segment", "box"])
+        with self.assertRaises(ValueError):
+            a.Decision(kind="image", question="草稿", approved=["box", "box_draft"])
+        args = dict(kind="image", question="框选分割并测量大小", approved=["box", "box_measure"])
+        with self.assertRaises(ValueError):
+            a.Decision(**args, observations=[dict(name="box_measure", state="ok")])
+        with patch.object(a, "choose", side_effect=lambda body, candidates: candidates[0]):
+            self.assertEqual(a.decide(a.Decision(**args))["name"], "box")
+            for state, action in [("failed", "skip"), ("ok", "call")]:
+                body = a.Decision(**args, observations=[dict(name="box", state=state)])
+                result = a.decide(body)
+                self.assertEqual((result["action"], result["name"]), (action, "box_measure"))
+
     def test_guard_and_replan(self):
         with patch.object(a.vision, "_exchange") as exchange:
             result = a.decide(self.plan(("segment", "failed")))

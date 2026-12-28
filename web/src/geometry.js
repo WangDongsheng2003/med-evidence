@@ -17,10 +17,13 @@ function ray(data, width, height, center, dx, dy) {
   return t > 0 ? {x: center.x + t * dx, y: center.y + t * dy} : null
 }
 
-function axes(data, width, height, center, angle) {
+function axes(data, width, height, center, angle, row, col) {
   const u = Math.cos(angle), v = Math.sin(angle)
   const result = []
   for (let [dx, dy] of [[u, v], [-v, u]]) {
+    const norm=Math.hypot(dx/col,dy/row)
+    dx=dx/col/norm
+    dy=dy/row/norm
     if (Math.abs(dx) < 1e-12) dx = 0
     if (Math.abs(dy) < 1e-12) dy = 0
     const a = ray(data, width, height, center, -dx, -dy)
@@ -33,7 +36,7 @@ function axes(data, width, height, center, angle) {
 
 // Four-connected components. Keep one reusable queue instead of collecting
 // every component or constructing a JS object for each foreground pixel.
-export function measureRegion(pixels, width, height, roi, anchor = null, gray = null) {
+export function measureRegion(pixels, width, height, roi, anchor = null, gray = null, multi = false, spacing = null) {
   const data = new Uint8Array(pixels.length)
   for (let y = roi.y; y < roi.y + roi.h; y++) {
     const offset = y * width + roi.x
@@ -59,6 +62,7 @@ export function measureRegion(pixels, width, height, roi, anchor = null, gray = 
   }
 
   let components = 0, total = 0, largest = 0, seed = -1
+  const candidates = []
   for (let y = roi.y; y < roi.y + roi.h; y++) {
     const end = y * width + roi.x + roi.w
     for (let i = y * width + roi.x; i < end; i++) {
@@ -67,6 +71,11 @@ export function measureRegion(pixels, width, height, roi, anchor = null, gray = 
       components++
       total += n
       if (n > largest) { largest = n; seed = i }
+      if (multi && !anchor && n>=16 && (candidates.length<5 || n>candidates[4].n)) {
+        candidates.push({seed:i,n})
+        candidates.sort((a,b)=>b.n-a.n)
+        if (candidates.length>5) candidates.pop()
+      }
     }
   }
   const summary = {components, total}
@@ -77,15 +86,39 @@ export function measureRegion(pixels, width, height, roi, anchor = null, gray = 
     if (anchor.x < 0 || anchor.x >= width || anchor.y < 0 || anchor.y >= height || data[seed] !== 1)
       return {...summary, issue:'missing'}
   }
-  const area = flood(seed, 1, 2)
-  let sumX = 0, sumY = 0, perimeter = 0
+  function read(index) {
+    const area = flood(index, 1, 2)
+    const record = measureComponent(data,width,height,roi,gray,queue,area,summary,spacing)
+    for (let k=0;k<area;k++) data[queue[k]]=1
+    return record
+  }
+  if (!multi || anchor) return read(seed)
+  if (!candidates.length) return {...summary,issue:'tiny'}
+  const regions=candidates.map(item=>read(item.seed))
+  return {...regions[0],regions}
+}
+
+export function validPitch(p) {
+  return Array.isArray(p) && p.length===2 && p.every(n=>n>0 && Number.isFinite(n))
+}
+
+export function planeScale(row,image,index) {
+  if (!row.calibration || !validPitch(row.spacing?.slice(0,2))) return {}
+  const scale=[row.spacing[0]*row.height/image.height,row.spacing[1]*row.width/image.width]
+  if (!validPitch(scale)) return {}
+  return {scale,calibration:row.calibration+' · 第 '+(index+1)+' 层 · 预览行距 '+Number(scale[0].toPrecision(6))+
+    ' mm，列距 '+Number(scale[1].toPrecision(6))+' mm。仅测当前切面，已校正预览缩放。'}
+}
+
+function measureComponent(data,width,height,roi,gray,queue,area,summary,spacing) {
+  let sumX = 0, sumY = 0, perimeter = 0, vertical = 0
   let left = width, right = 0, top = height, bottom = 0
   for (let k = 0; k < area; k++) {
     const i = queue[k], x = i % width, y = Math.floor(i / width)
     sumX += x
     sumY += y
-    if (!x || data[i-1] !== 2) perimeter++
-    if (x === width-1 || data[i+1] !== 2) perimeter++
+    if (!x || data[i-1] !== 2) vertical++
+    if (x === width-1 || data[i+1] !== 2) vertical++
     if (data[i-width] !== 2) perimeter++
     if (data[i+width] !== 2) perimeter++
     left = Math.min(left, x)
@@ -93,6 +126,7 @@ export function measureRegion(pixels, width, height, roi, anchor = null, gray = 
     right = Math.max(right, x+1)
     bottom = Math.max(bottom, y+1)
   }
+  perimeter+=vertical
   const mx = sumX / area, my = sumY / area
   const center = {x: mx + 0.5, y: my + 0.5}
   let xx = 0, yy = 0, xy = 0
@@ -104,18 +138,31 @@ export function measureRegion(pixels, width, height, roi, anchor = null, gray = 
   }
   // Principal directions of the foreground pixel centres. For an isotropic
   // shape, use the image axes to avoid a rotation caused by rounding noise.
+  // Fit in physical coordinates, then trace the two rays in the pixel grid.
+  const [row,col]=validPitch(spacing)?spacing:[1,1]
+  xx*=col*col
+  yy*=row*row
+  xy*=col*row
   const angle = Math.hypot(xx-yy, 2*xy) <= 1e-10 * (xx+yy) ? 0 : Math.atan2(2*xy, xx-yy) / 2
-  const lines = area < 3 ? null : axes(data, width, height, center, angle)
+  const lines = area < 3 ? null : axes(data, width, height, center, angle,row,col)
   const touchesEdge = left === roi.x || top === roi.y || right === roi.x+roi.w || bottom === roi.y+roi.h
   const bounds = {left, right, top, bottom}
-  const features = gray?.length === pixels.length
+  const features = gray?.length === data.length
     ? extractFeatures(data, gray, width, roi, queue, area, bounds) : null
-  return {...summary, area, perimeter, center, touchesEdge, lines, bounds, features,
+  if (features && row!==col) features.height_width_ratio*=row/col
+  return {...summary, area, perimeter, vertical, center, touchesEdge, lines, bounds, features,
     ratio: lines ? lines[0].length / lines[1].length : null,
     circularity: 4 * Math.PI * area / (perimeter * perimeter)}
 }
 
 export function dimensions(result, scale = 1) {
+  if (result?.area && validPitch(scale)) {
+    const [row,col]=scale
+    const lengths=result.lines?.map(({a,b})=>Math.hypot((a.x-b.x)*col,(a.y-b.y)*row)).sort((a,b)=>b-a)
+    const values={long:lengths?.[0]??null,short:lengths?.[1]??null,area:result.area*row*col,
+      perimeter:result.vertical*row+(result.perimeter-result.vertical)*col}
+    return Object.values(values).every(n=>n===null || (n>0 && Number.isFinite(n)))?values:null
+  }
   if (!result?.area || !(scale > 0) || !Number.isFinite(scale)) return null
   const values = {
     long: result.lines ? result.lines[0].length * scale : null,

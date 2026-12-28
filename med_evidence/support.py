@@ -168,8 +168,31 @@ def _actor_proof(action, target, texts):
     return any(proof.search(t) for t in texts)
 
 
+_HARDWARE = re.compile(
+    r"\b(printer|monitor|scanner|projector|camera|workstation)\s+model\b"
+    r"|(打印机|显示器|扫描仪|投影仪|相机|工作站)(?:的)?型号")
+_SERVICE_LOCATION = re.compile(
+    r"\bwhere\s+(?:is|are|can i find)\s+(?:the |a )?((?:[a-z-]+ ){0,3}(?:desk|counter|office))\b"
+    r"|(服务台|客服中心|咨询台|办事处)(?:的)?(?:在哪|位置|地址)")
+
+
 def requested_detail(query, texts):
     """Check explicit requests against individual normalized excerpts."""
+    # A document's subject or publication year does not specify a device or
+    # service location. Require the requested label and detail in one excerpt.
+    for match in _HARDWARE.finditer(query):
+        device = re.escape(match[1] or match[2])
+        label = rf"\b{device}\s+model\b" if match[1] else rf"{device}(?:的)?型号"
+        value = (rf"(?:\s*[:=：]\s*|\s+(?:is|was)\s+|[为是]\s*)(?!{_PLACEHOLDER}|未知|暂无|待定|什么|哪个)"
+                 r"[a-z0-9\u3400-\u9fff]|[ \t]+[a-z]+[- ]?\d+")
+        if not any(re.search(rf"{label}(?:{value})", t) for t in texts):
+            return "missing_attribute"
+    for match in _SERVICE_LOCATION.finditer(query):
+        label = r"\s+".join(map(re.escape, (match[1] or match[2]).split()))
+        value = (rf"(?:\s*[:=：]\s*|\s+(?:is\s+)?(?:located\s+)?(?:at|on|in)\s+|(?:位于|在)\s*)"
+                 rf"(?!{_PLACEHOLDER}|未知|暂无|待定|哪|何处)[a-z0-9\u3400-\u9fff]")
+        if not any(re.search(label + value, t) for t in texts):
+            return "missing_relation"
     for match in _ATTRIBUTE.finditer(query):
         if match[1] in ("phone", "telephone", "fax") and match[2] == "number":
             continue  # Already checked with the more specific phone pattern.

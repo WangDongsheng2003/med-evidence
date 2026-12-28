@@ -36,7 +36,7 @@ export function Options({options,managed,docs,close,apply}) {
       apply({scope,provider,session:multi ? session.trim() : ''})
     }}>
       {managed && <>
-        <label>文献问答模型
+        <label>对话模型
           <select value={provider} onChange={e=>setProvider(e.target.value)}>
             <option value="local">本地模型</option>
             <option value="deepseek">DeepSeek · 逐轮确认</option>
@@ -52,7 +52,7 @@ export function Options({options,managed,docs,close,apply}) {
         <input required maxLength={64} value={session} onChange={e=>setSession(e.target.value)} list="recent-qa" />
         <datalist id="recent-qa">{[...new Set(['workbench',...recent])].map(k=><option key={k}>{k}</option>)}</datalist>
       </label>}
-      <p className="small">多轮文献问答按模型、文献范围和会话名保存在本机服务中，可输入已有会话名继续。附件分析始终使用本机工具。</p>
+      <p className="small">所选模型用于日常聊天与文献问答。聊天仅在本页携带最近两轮，多轮文献问答可按会话名载入。附件在本机处理。</p>
       <button className="primary">{multi ? '载入会话' : '应用设置'}</button>
     </form>
   </Modal>

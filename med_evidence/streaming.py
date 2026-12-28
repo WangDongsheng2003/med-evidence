@@ -9,7 +9,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import Field
 
-from . import agent, deepseek, library, multisearch, qa, sessions, support
+from . import agent, credentials, deepseek, library, multisearch, qa, sessions, support
 from .api import FilteredSearch, SessionName
 from .catalog import restrict
 
@@ -81,7 +81,7 @@ def mount_qa(app, db, worker, model_slot, search, retries):
         return dict(sessions.history(db, _identity(db, body), answers=True), session=session)
 
     @app.post("/qa/preview")
-    def preview(body: Scope):
+    def preview(body: Scope, request: Request):
         if body.provider != "deepseek":
             raise HTTPException(422, "仅云端问答需要预览。")
         scoped = restrict(search, body.collection, body.source)
@@ -89,7 +89,8 @@ def mount_qa(app, db, worker, model_slot, search, retries):
         if not prepared:
             return {"offline": True}
         data, _, binding = prepared
-        return dict(data=data, confirmation=binding, model=deepseek.MODEL)
+        return dict(data=data, confirmation=binding, model=deepseek.MODEL,
+                    configured=bool(credentials.for_request(request)))
 
     def local(body, question, scoped, usage, prepared):
         def complete(messages, schema=None):
@@ -119,9 +120,7 @@ def mount_qa(app, db, worker, model_slot, search, retries):
                     data, evidence, binding = prepared
                     if binding != body.confirmation:
                         raise deepseek.CloudError("问题、会话或资料有变化，请重新预览。")
-                    key = request.headers.get("x-deepseek-key", "")
-                    if not re.fullmatch(r"[a-zA-Z0-9_-]{16,160}", key):
-                        raise deepseek.CloudError("请检查 DeepSeek 密钥格式。")
+                    key = credentials.resolve(request)
                     if await request.is_disconnected():
                         return
                     yield _event("status", text="等待 DeepSeek 选句，逐条核对原文")

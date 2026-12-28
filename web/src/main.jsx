@@ -27,6 +27,7 @@ function App() {
   const [page, setPage] = useState(tab)
   const [visited, setVisited] = useState([page])
   const [health, setHealth] = useState()
+  const [runtime, setRuntime] = useState()
   const [id, setId] = useState('')
   const [help, setHelp] = useState(false)
   const [history, setHistory] = useState(false)
@@ -74,14 +75,31 @@ function App() {
       setHistory(false)
       window.scrollTo(0, 0)
     }
-    const check = () =>
-      request('/health')
-        .then(setHealth)
-        .catch(() => setHealth(null))
+    let active=true
+    const check = async () => {
+      try {
+        const info=await request('/health',null,'GET',AbortSignal.timeout(5000))
+        if (!active) return
+        setHealth(info)
+      } catch {
+        if (active) {setHealth(null);setRuntime(null)}
+        return
+      }
+      try {
+        // The workbench can be online even when an optional model is unavailable.
+        const response=await fetch('/health/ready?models=true',{signal:AbortSignal.timeout(7500),
+          cache:'no-store',mode:'same-origin',redirect:'error'})
+        const state=await response.json().catch(()=>null)
+        if (active) setRuntime(state?.service==='med-evidence'?state:null)
+      } catch {
+        if (active) setRuntime(null)
+      }
+    }
     check()
     const timer = setInterval(check, 30000)
     window.addEventListener('hashchange', update)
     return () => {
+      active=false
       clearInterval(timer)
       window.removeEventListener('hashchange', update)
     }
@@ -114,7 +132,8 @@ function App() {
             <button onClick={() => setHistory(true)}><History />任务历史</button>
           </nav>
           <div className="topTools">
-            <span className={'status ' + (health ? 'online' : '')}>
+            <span className={'status ' + (health ? 'online' : '')}
+              title={runtime?.vision_note || '在使用指南中查看本地环境'}>
               <i />{health === undefined ? '连接中' : health ? '本地服务在线' : '服务离线'}
             </span>
             <button onClick={() => setHelp(true)} title="使用指南">
@@ -136,7 +155,7 @@ function App() {
           ([key,Component]) =>
             visited.includes(key) && (key !== 'documents' || managed) && (
               <div key={key} hidden={page !== key}>
-                <Component open={setId} connected={!!health} managed={managed} catalog={catalog} refresh={refresh} localModel={health?.model_present}
+                <Component open={setId} connected={!!health} managed={managed} routing={health?.intent_routing} catalog={catalog} refresh={refresh} localModel={health?.model_present}
                   follow={key === 'assistant' ? follow : null} consumeFollow={() => setFollow(null)}
                   inspectImage={data => {setResume({data,temporary:true}); location.hash='ultrasound'}}
                   resume={key === 'ultrasound' ? resume : null} consumeResume={() => setResume(null)}
@@ -161,15 +180,19 @@ function App() {
         <Modal title="使用指南" close={() => setHelp(false)}>
           <h3>智能助手</h3>
           <p>输入问题查文献，或添加脱敏图片、短 PDF 和 TXT。选择资料类型，核对工具计划后执行。「更多工具」可打开影像编辑、掩膜测量和两份报告的人工对比。</p>
-          <p>未添加附件时，可在「对话设置」切换文献问答模型、限定文献和载入已有会话。多轮文献回答保存在服务端。选择 DeepSeek 后逐轮预览，确认后才发送问题与文献候选。附件只在本机处理。</p>
+          <p>本机模型判断意图。日常聊天直接回答，医学问题先查文献。选择 DeepSeek 后逐轮预览，确认后才发送。普通聊天仅在本页保留上下文，多轮文献问答可重新载入。附件始终在本机处理。</p>
+          <p>点「添加资料」可多选同一次检查的未压缩灰度 DICOM，或选择一份灰度 NIfTI-1。核对序列后拖动层号，或从「多层对照」点选一层。看图问答只分析选中的预览。影像识别优先使用 DICOM 字段，缺失项可由本机视觉分类模型补充。专用分析前请核实部位。</p>
           <h3>知识库与任务历史</h3>
-          <p>在知识库搜索和管理文献。保存任务后可在任务历史回看；助手记录不含附件。需要恢复影像编辑时，请到「超声原图」单独保存。浏览器清理站点数据会删除这些记录。</p>
+          <p>添加同一病例的报告或图片，输入「综合分析这些资料并生成报告」。核对计划后执行。可以追问读数、分歧和原文，点「补充会诊」生成下一版。</p>
+          <p>「保存任务」用于回看对话。要继续会诊，请在结果页点「保存病例」，从任务历史查看版本或恢复会诊。原始影像需重新添加。清理站点数据会删除这些记录。</p>
           <h3>本地环境</h3>
           {managed && <p>在文献管理中导入可信的文字版 PDF。替换和删除的旧文件会移入资料目录的 .versions 文件夹。知识检索的筛选条件只作用于检索页。</p>}
-          <p>
-            索引文件 · {health?.index_present ? '已找到' : '未检测到'}　模型文件 ·{' '}
-            {health?.model_present ? '已找到' : '未检测到'}
-          </p>
+          {runtime ? <section aria-label="服务自检">
+            <p>知识库 · {runtime.index_note}</p>
+            <p>对话与视觉 · {runtime.vision?'在线':'未就绪'}　{runtime.vision_note}</p>
+            <p>本机文献模型 · {runtime.generator?'已检测到 GGUF 文件和推理库，首次问答时加载。':'未配置或推理库不可用，仍可检索原文。'}</p>
+            <small>每 30 秒更新。专科工具在使用时单独检查。</small>
+          </section> : <p>{health && runtime===undefined?'正在检查模型与索引…':'暂时无法获取自检结果，稍后将自动重试。'}</p>}
         </Modal>
       )}
     </>

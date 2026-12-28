@@ -1,4 +1,6 @@
+import asyncio
 from hashlib import sha256
+from threading import Event
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,12 +19,31 @@ class SegmentTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         app = FastAPI()
-        segmentation.mount(app, self.root)
+        self.ready = segmentation.mount(app, self.root)
         self.client = await self.enterAsyncContext(httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://localhost"))
         self.url = "/segment?width=80&height=32"
         self.headers = {"Content-Type": "application/octet-stream", "X-Med-Evidence": "local"}
         self.pixels = bytes([255]) * (224 * 224)
+
+    async def test_status_waits_for_capability_probe_but_does_not_queue_inference(self):
+        loading,release = Event(),Event()
+        def load():
+            loading.set()
+            release.wait(4)
+        with patch.object(segmentation.Segmenter,"load",side_effect=load):
+            probe = asyncio.create_task(asyncio.to_thread(self.ready))
+            try:
+                self.assertTrue(await asyncio.to_thread(loading.wait,2))
+                busy = await self.client.post(self.url, headers=self.headers, content=self.pixels)
+                self.assertEqual(busy.status_code,429)
+                status = asyncio.create_task(self.client.get("/segment"))
+                await asyncio.sleep(0.1)
+                self.assertFalse(status.done())
+            finally:
+                release.set()
+                await probe
+            self.assertTrue((await status).json()["ready"])
 
     async def test_no_weights_or_wrong_hash(self):
         status = await self.client.get("/segment")

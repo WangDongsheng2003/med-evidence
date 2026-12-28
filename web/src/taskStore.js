@@ -74,3 +74,40 @@ export function deleteTask(id) {
     versions.delete(IDBKeyRange.bound([id, 1], [id, Infinity]))
   })
 }
+
+// Read and append within one transaction so tabs cannot duplicate the same run.
+export async function saveCaseVersion(data, meta, baseSignature) {
+  const saved=await transaction('readwrite', (tasks, versions, done) => {
+    const req = tasks.getAll()
+    req.onsuccess = () => {
+      const task = req.result.find(t=>t.kind==='case' && t.caseNumber===meta.caseNumber) ||
+        {id:crypto.randomUUID(),kind:'case',caseNumber:meta.caseNumber,title:meta.caseNumber,history:[]}
+      const duplicate = task.history.find(v=>v.room===meta.room)
+      if (duplicate) {
+        const key=[task.id,duplicate.number]
+        const old=versions.get(key)
+        old.onsuccess=()=>{
+          if (old.result?.signature===data.signature) return done(duplicate.number)
+          // Prevent another tab with an older copy from overwriting saved questions.
+          if (!baseSignature || old.result?.signature!==baseSignature) return done(null)
+          task.updated=Date.now()
+          duplicate.time=task.updated
+          versions.put(data,key)
+          tasks.put(task)
+          done(duplicate.number)
+        }
+        return
+      }
+      const number = task.history.length+1
+      task.updated = Date.now()
+      task.history.push({...meta,number,time:task.updated})
+      // An older draft can also be saved after a newer one.
+      for (const v of task.history) v.parent = task.history.find(p=>p.room===v.parentRoom)?.number
+      versions.add(data,[task.id,number])
+      tasks.put(task)
+      done(number)
+    }
+  })
+  if (!saved) throw new Error('该版本已在其他页面更新。请先在任务历史中查看最新记录。')
+  return saved
+}

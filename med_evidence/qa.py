@@ -6,6 +6,7 @@ import sys
 
 from . import multisearch, support
 from .index import search_index, terms, validate_query
+from . import knowledge_scope
 from .library import _quote, _snapshot
 
 SYSTEM = (
@@ -119,8 +120,10 @@ def _context(db, question, search, k, budget):
     for match in search(db, question, k):
         if match.key in seen:
             continue
-        seen.add(match.key)
         quote = _quote(db, match.key)
+        if not knowledge_scope.accepts(db,question,quote):
+            continue
+        seen.add(match.key)
         if len(quote["text"]) > budget:
             continue
         budget -= len(quote["text"])
@@ -299,6 +302,8 @@ def prepare_parts(db, search, parts, evidence, k, budget):
                 continue
             seen.add(match.key)
             quote = _quote(db, match.key)
+            if not knowledge_scope.accepts(db,part,quote):
+                continue
             page = (quote["sha256"], quote["page"])
             if len(quote["text"]) <= budget and page not in pages:
                 pool.append(dict(id=len(pool)+1, **quote))

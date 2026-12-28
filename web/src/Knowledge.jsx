@@ -145,22 +145,25 @@ export function Library({ open, managed, catalog, scope, setScope, catalogError,
 
 export function Consent({ preview, close, confirm, saved, remember = true }) {
   const input = useRef()
+  const [override,setOverride] = useState(false)
+  const stored = preview.configured && !override
   return (
     <Modal title="确认发送至 DeepSeek" close={close}>
-      <p>以下问题和原文片段将发送至 {preview.model}，可能产生费用。请先核对内容，勿发送个人信息或未获许可的资料。</p>
+      <p>{preview.chat ? '以下对话' : '以下问题和原文片段'}将发送至 {preview.model}，可能产生费用。请勿发送个人信息或未获许可的资料。</p>
       <div className="qaPreview">
+        {preview.data.history?.map((t,i)=><p key={i}>你　{t.question}<br/>助手　{t.answer}</p>)}
         <strong>{preview.data.question}</strong>
-        {preview.data.evidence.map(({ id, text }) => <p key={id}>[{id}] {text}</p>)}
+        {preview.data.evidence?.map(({ id, text }) => <p key={id}>[{id}] {text}</p>)}
       </div>
       <form className="qaKey" onSubmit={(e) => {
         e.preventDefault()
-        confirm(input.current.value.trim())
+          confirm(stored ? '' : input.current.value.trim())
       }}>
-        <label>DeepSeek API 密钥
+        {stored ? <p>已配置本机加密密钥　<button type="button" className="link" onClick={()=>setOverride(true)}>临时换用其他密钥</button></p> : <label>DeepSeek API 密钥
           <input ref={input} type="password" required autoComplete="off" spellCheck={false}
             defaultValue={saved} pattern="[a-zA-Z0-9_\-]{16,160}" placeholder="只在本页临时使用" />
-        </label>
-        <p className="small">{remember ? '密钥仅用于鉴权，刷新页面或切回本地模型即可清除。多轮问题保存在本机。' : '本次只评测这一题，密钥用后即清除。参考页和评测标注留在本机。'}</p>
+        </label>}
+        {!stored && <p className="small">{remember ? '临时密钥仅在本页使用。' : '本次只评测这一题，密钥用后即清除。参考页和评测标注留在本机。'}</p>}
         <div className="row">
           <button type="button" className="quiet" onClick={close}>取消</button>
           <button className="primary">确认并发送</button>

@@ -6,6 +6,25 @@ test('general tools work without an image or a specialty', () => {
   assert.deepEqual(planTask('none','如何记录像素间距？'),['answer'])
   assert.deepEqual(planTask('none','检索指南'),['search'])
   assert.deepEqual(planTask('image','描述这张图'),['vision'])
+  assert.deepEqual(planTask('image','帮我分割目标'),['box'])
+  assert.deepEqual(planTask('thyroid','框选分割'),['box'])
+  assert.deepEqual(planTask('thyroid','自动分割'),['segment'])
+  assert.deepEqual(planTask('image','不要框选分割，只查指南'),['search'])
+  assert.throws(()=>planTask('image','不要框选分割'),/未安排/)
+  assert.throws(()=>planTask('study','框选分割'),/选择单层并框选目标/)
+  assert.deepEqual(planTask('image','框选分割并测量大小'),['box','box_measure'])
+  assert.deepEqual(planTask('thyroid','框选分割并测量大小'),['box','box_measure'])
+  assert.deepEqual(planTask('image','不要再分割，只量一下大小',{box:{}}),['box','box_measure'])
+  assert.deepEqual(planTask('image','分割但不要测量大小'),['box'])
+  assert.deepEqual(planTask('thyroid','测量大小',{box:{}}),['box','box_measure'])
+  assert.throws(()=>planTask('thyroid','测量框选结果'),/尚无/)
+  assert.deepEqual(planTask('thyroid','框选分割并生成报告'),['box','box_measure','box_draft'])
+  assert.deepEqual(planTask('image','帮我测量并生成观察草稿',{roi:{}}),['box','box_measure','box_draft'])
+  assert.deepEqual(planTask('image','复用掩膜，生成草稿，不要检索',{box:{}}),['box','box_measure','box_draft'])
+  assert.throws(()=>planTask('image','不要分割，生成草稿',{roi:{}}),/排除分割/)
+  assert.throws(()=>planTask('image','不要测量，生成观察草稿',{roi:{}}),/排除测量/)
+  assert.throws(()=>orderSteps('thyroid',['segment','box_draft']),/一种分割/)
+  assert.deepEqual(planTask('image','框选分割并测量，不要生成观察草稿'),['box','box_measure'])
   assert.deepEqual(planTask('image','只查指南'),['search'])
   assert.throws(() => planTask('image','测量大小'),/通用看图/)
   assert.throws(() => planTask('none','分析这张图'),/添加/)
@@ -55,6 +74,17 @@ test('failure skips dependents, keeps independent search and reuses it on retry'
   assert.deepEqual(calls,['segment','search','segment','measure'])
   assert.deepEqual(second.errors,{})
   assert.equal(second.values.search,'search')
+})
+
+test('one eligible tool skips model scheduling and duplicate steps execute only once',async()=>{
+  let decisions=0
+  const calls=[]
+  await executePlan({kind:'thyroid',steps:['measure','measure','segment'],
+    signal:new AbortController().signal,update:()=>{},
+    decide:async()=>{decisions++},
+    run:async id=>{calls.push(id);return {message:id}}})
+  assert.equal(decisions,0)
+  assert.deepEqual(calls,['segment','measure'])
 })
 
 test('cancelling a pending step discards late results and prevents subsequent calls',async () => {

@@ -6,6 +6,17 @@ from med_evidence.qa_evaluation import _score
 
 
 class EvidenceChecks(unittest.TestCase):
+    def test_requested_device_or_location_requires_its_own_value(self):
+        for question, unrelated, evidence in [
+            ("Which scanner model is listed?", "Camera model: A7", "Scanner model: S-100"),
+            ("显示器的型号是什么？", "显示器型号待定", "显示器型号为 Q1"),
+            ("Where is the reception desk?", "Support desk in hall B", "Reception desk is on floor 2"),
+            ("咨询台在哪？", "咨询台：未知", "咨询台位于二楼")]:
+            with self.subTest(question=question):
+                self.assertTrue(support.reason(question,[{"text":unrelated}]))
+                self.assertIsNone(support.reason(question,[{"text":evidence}]))
+        self.assertIsNone(support.reason("Which model was used?",[{"text":"Model A"}]))
+
     def test_field_name_alone_cannot_answer_value_question(self):
         cases = [
             ("联系邮箱是什么？", "联系邮箱", "team@example.org"),

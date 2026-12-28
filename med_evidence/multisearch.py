@@ -2,7 +2,33 @@
 from itertools import zip_longest
 import re
 
-from .index import terms
+from .index import search_index, terms, validate_query
+
+
+def expanded_search(db, query, k, *, scope=None):
+    """Keep the original first hit, then fill from alternate wording and distinct pages."""
+    from .planning import rewrite
+
+    validate_query(query, k)
+    depth = min(20, k * 3)
+    base = search_index(db, query, depth, scope=scope)
+    alternative = rewrite(re.sub(r"^(?:麻烦你|请帮我|请问|帮我)(?:查一下|检索一下)?\s*", "", query))
+    routes = [base]
+    if alternative.strip() and alternative != query:
+        routes.append(search_index(db, alternative, depth, scope=scope))
+    seen, pages = set(), set()
+    chosen, extra = [], []
+    for row in zip_longest(*routes):
+        for hit in row:
+            if hit is None or hit.key in seen:
+                continue
+            seen.add(hit.key)
+            page = tuple(db.execute("SELECT hash, page FROM chunks WHERE ref=?", (hit.key,)).fetchone())
+            (extra if page in pages else chosen).append(hit)
+            pages.add(page)
+            if len(chosen) == k:
+                return chosen
+    return (chosen + extra)[:k]
 
 _ASK = re.compile(r"什么|多少|哪些|哪[一几]|何|是否|怎样|能否|几次|怎么|了吗")
 _BOUNDARY = re.compile(

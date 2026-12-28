@@ -1,0 +1,76 @@
+// Live local workbench. Only synthetic records; no patient data or images.
+import assert from 'node:assert/strict'
+import {chromium} from 'playwright-core'
+
+const base=new URL(process.env.WORKBENCH_URL || 'http://127.0.0.1:8024')
+assert.ok(['127.0.0.1','localhost'].includes(base.hostname))
+const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL || 'chrome'})
+const page=await browser.newPage({viewport:{width:1280,height:880}})
+const label=name=>page.getByLabel(name,{exact:true})
+const button=name=>page.getByRole('button',{name,exact:true})
+const errors=[],sent=[]
+page.on('pageerror',e=>errors.push(e.message))
+page.on('dialog',dialog=>dialog.accept())
+await page.route('**/*',route=>{
+  const req=route.request(),url=new URL(req.url())
+  if (url.origin!==base.origin) return route.abort()
+  if (url.pathname==='/assistant/mdt/supplement') sent.push(req.postDataJSON())
+  return route.continue()
+})
+async function result(index) {
+  const review=page.locator('.case-result').nth(index)
+  await review.waitFor({timeout:150000})
+  return review
+}
+async function add(role,text) {
+  await page.getByText('或粘贴脱敏原文').click()
+  await label('粘贴原文').fill(text)
+  await label('原文所属科室').selectOption(role)
+  await button('加入本次复核').click()
+  assert.ok(await button('确认复核').isDisabled())
+  await page.getByRole('checkbox',{name:/原文属于本例/}).check()
+  await button('确认复核').click()
+}
+try {
+  await page.goto(new URL('/#assistant',base).href)
+  await page.getByText('本地服务在线',{exact:true}).waitFor({state:'attached'})
+  await button('MDT 会诊').click()
+  await label('会诊问题').fill('核对目标号与送检标本号的关联依据')
+  await label('超声科资料').fill('模拟超声报告，左侧，目标号 T5。')
+  await label('病理科资料').fill('模拟病理登记，左侧，标本号 S6。')
+  await button('开始会诊').click()
+  const first=await result(0)
+  await first.locator('.case-report-fold > summary').click()
+  assert.match(await first.innerText(),/仅并列/)
+  await button('追加原文').click()
+  const modal=page.getByRole('dialog')
+  assert.match(await modal.innerText(),/取材或送检原文/)
+  await page.setViewportSize({width:390,height:844})
+  const note='模拟送检单，目标号 T5，取材送检标本号 S6。'
+  await label('批量选择病例资料').setInputFiles({name:'test.txt',mimeType:'text/plain',buffer:Buffer.from(note)})
+  await label('资料 1 归属').selectOption('clinical')
+  await modal.getByText('核对原文',{exact:true}).click()
+  assert.ok((await modal.innerText()).includes(note))
+  assert.ok(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+  assert.ok(await button('确认复核').isDisabled())
+  await page.getByRole('checkbox',{name:/原文属于本例/}).check()
+  await button('确认复核').click()
+  const second=await result(1)
+  await second.locator('.case-report-fold > summary').click()
+  assert.match(await second.innerText(),/仅并列 → 经取材记录关联/)
+  assert.deepEqual(Object.keys(sent[0]).sort(),['confirmed','documents','snapshot'])
+  assert.deepEqual(sent[0].documents,[{role:'clinical',text:note}])
+  await label('助手任务').fill('和上一版相比有什么变化？')
+  await button('追问').click()
+  await page.locator('.case-reply').waitFor()
+  assert.match(await page.locator('.case-reply').innerText(),/仅并列 → 经取材记录关联/)
+  await button('追加原文').click()
+  await add('pathology','模拟病理登记补充，标本号 S9。')
+  const third=await result(2)
+  assert.match(await third.innerText(),/暂停导出/)
+  assert.ok(await third.getByRole('button',{name:'导出会诊草稿'}).isDisabled())
+  assert.equal(await button('追加原文').count(),0)
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1))
+  assert.deepEqual(errors,[])
+  console.log('Append, narrow layout, follow-up, changed linkage and export gate OK')
+} finally {await browser.close()}

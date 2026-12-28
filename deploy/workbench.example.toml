@@ -1,0 +1,21 @@
+# Copy to local/workbench.toml to override the defaults. Paths start at the repository root.
+port = 8024
+vision_port = 8036
+vision = "auto" # auto, external, off
+database = "local/demo/index.sqlite3"
+documents = "local/demo/documents"
+retrieval = "bm25" # bm25, maintain (update vectors), hybrid (RRF and reranking)
+generator = "local/generator/model.gguf"
+encoder = "local/encoder"
+reranker = "local/reranker"
+vision_program = "local/vision/runtime/llama-server.exe"
+vision_model = "local/vision/Qwen3VL-2B-Instruct-Q4_K_M.gguf"
+projector = "local/vision/mmproj-Qwen3VL-2B-Instruct-F16.gguf"
+threads = 4
+startup_seconds = 120
+generation_seconds = 60
+generation_retries = 1
+model_calls = 32
+model_seconds = 90
+read_attempts = 12
+read_seconds = 5

@@ -1,0 +1,4 @@
+services:
+  workbench:
+    environment:
+      MED_AGENT: "1"

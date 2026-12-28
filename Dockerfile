@@ -5,6 +5,7 @@ WORKDIR /build/web
 COPY web/package*.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY web/ ./
+COPY med_evidence/capabilities.json /build/med_evidence/capabilities.json
 RUN npm run build
 
 FROM python:3.11-slim-bookworm AS dependencies
@@ -36,6 +37,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 FROM ${RUNTIME} AS workbench
 RUN mkdir /data && chown 10001:10001 /data
 COPY med_evidence/*.py ./med_evidence/
+COPY med_evidence/capabilities.json ./med_evidence/
 COPY examples/manual.pdf ./examples/manual.pdf
 COPY deploy/start.py ./
 COPY --from=ui /build/med_evidence/_web ./med_evidence/_web

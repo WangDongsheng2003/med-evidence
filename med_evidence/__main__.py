@@ -39,8 +39,8 @@ def main():
     read.add_argument("evidence_id")
     sync = commands.add_parser("sync", help="将目录中的 PDF 增量同步到索引")
     sync.add_argument("directory", type=Path)
-    sync.add_argument("--reading-order", choices=("visual", "native"), default="visual",
-                      help="visual 按页面位置排序，native 保留 PDF 内部文字顺序，适用于按栏存储的期刊")
+    sync.add_argument("--reading-order", choices=("visual", "native", "structured"), default="visual",
+                      help="visual 按位置排序，native 保留原顺序，structured 按原顺序识别章节和段落")
     query = commands.add_parser("query", help="检索已同步的全部 PDF")
     query.add_argument("query")
     query.add_argument("-k", type=int, default=3)
@@ -99,6 +99,7 @@ def main():
         command.add_argument("--model-dir", type=Path, required=command is build,
                              help="本地 ONNX 模型目录，检索时省略本参数使用 BM25")
     for command in (query, evaluation, ask, check, runner, measure, serve):
+        command.add_argument("--expand", action="store_true", help="BM25 追加同义检索并优先展示不同页")
         command.add_argument("--min-score", type=float, help="向量余弦相似度下限，默认不过滤")
         command.add_argument("--hybrid", action="store_true", help="用 RRF 融合 BM25 和向量排名")
         command.add_argument("--rerank-dir", type=Path, help="对融合候选执行本地交叉编码重排序")
@@ -143,6 +144,11 @@ def main():
                 parser.error("--candidates 和 --one-per-page 仅用于 --hybrid")
             if not args.model_dir and (args.hybrid or args.min_score is not None):
                 parser.error("使用 --hybrid 或 --min-score 需要同时指定 --model-dir")
+            if args.expand:
+                if args.model_dir or getattr(args, "evaluation_report", None):
+                    parser.error("--expand 仅用于 BM25 且不能搭配旧评测报告")
+                from .multisearch import expanded_search
+                retrieve = expanded_search
             if args.model_dir:
                 vector = VectorSearch(LocalEncoder(args.model_dir), args.min_score)
                 retrieve = vector
@@ -229,6 +235,8 @@ def main():
                 result.update(method="rrf+rerank", reranker=retrieve.reranker.key)
         elif isinstance(retrieve, VectorSearch):
             result.update(method="cosine", model=retrieve.encoder.key, min_score=retrieve.min_score)
+        elif getattr(args, "expand", False):
+            result.update(method="bm25+expand")
     except ImportError:
         parser.error('请安装 PDF 依赖：python -m pip install ".[pdf]"')
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:

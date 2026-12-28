@@ -134,10 +134,10 @@ export default function ImageAgent({ editor:e, geometry, scale, catalog, narrow,
     setRun(snapshot)
   }
 
-  return <section className={'card ia' + (custom ? '' : ' ia-quick')} aria-label="影像助手">
+  return <section className={'card ia' + (custom ? '' : ' ia-quick')} aria-label="超声分析工具">
     <div className="ia-form">
       <div className="ia-title">
-        <h2><Bot />影像助手</h2>
+        <h2><Bot />超声分析工具</h2>
         {!custom && <span>{blocked || (busy ? '正在分割…' : e.result ? '复用当前掩膜，保留手工修正' :
           e.roi ? '分析框选区域' : '默认分析全图，也可先框选目标')}</span>}
         <button className="link" disabled={!!busy} aria-expanded={custom}

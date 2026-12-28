@@ -107,7 +107,7 @@ export function Usage({ stats }) {
   const cost = usage?.cny_range
   return <p className="small usage">
     {(ms / 1000).toFixed(2)} 秒
-    {provider === 'offline' ? ' · 未调用模型' : usage
+      {provider === 'offline' ? ' · 本机检索后停止，未调用回答模型' : usage
       ? ' · 输入 ' + usage.prompt_tokens + ' / 输出 ' + usage.completion_tokens + ' tokens'
       : ' · 未返回用量'}
     {cost && <span> · 估算 ¥{cost[0].toFixed(7)}–{cost[1].toFixed(7)}，以账单为准</span>}

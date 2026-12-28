@@ -5,6 +5,7 @@ approved capabilities and typed observations. It never interprets tool text as c
 """
 import json
 import re
+from pathlib import Path
 from threading import Lock
 from typing import Literal
 
@@ -14,26 +15,17 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import qa, vision
 
-TOOLS = {
-    "answer": "根据文献回答问题",
-    "read": "读取当前短文档",
-    "report": "核对当前报告字段",
-    "passages": "定位原句",
-    "segment": "分割当前甲状腺超声选区",
-    "measure": "测量候选掩膜并提取特征",
-    "search": "检索本机知识库",
-    "refine": "首次没有命中，用精简关键词补查一次",
-    "vision": "观察当前图像",
-    "draft": "按已完成的读数和可用证据组织观察草稿",
-}
-ALLOWED = {
-    "none": {"answer", "search"},
-    "image": {"vision", "search"},
-    "thyroid": {"segment", "measure", "search", "vision", "draft"},
-    "document": {"read", "passages", "search"},
-    "report": {"read", "report", "passages", "search"},
-}
-NEEDS = {"measure": "segment", "draft": "measure", "report": "read", "passages": "read"}
+REGISTRY = json.loads(Path(__file__).with_name("capabilities.json").read_text(encoding="utf8"))
+TOOLS = {key: item["label"] for key, item in REGISTRY.items()}
+ALLOWED = {}
+NEEDS = {}
+for key, item in REGISTRY.items():
+    # A retry is unlocked by an empty search, not by a successful result.
+    if "needs" in item and key != "refine":
+        NEEDS[key], = item["needs"]
+    if key not in ("refine", "chat") and not item.get("mdt"):
+        for kind in item["kinds"]:
+            ALLOWED.setdefault(kind, set()).add(key)
 TITLES = {"ok": "完成", "empty": "没有命中", "failed": "失败", "skipped": "缺少前置结果"}
 
 
@@ -47,7 +39,7 @@ class Observation(BaseModel):
 
 class Decision(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", str_strip_whitespace=True)
-    kind: Literal["none", "image", "thyroid", "report", "document"]
+    kind: Literal["none", "image", "thyroid", "report", "document", "study"]
     question: str = Field(min_length=1, max_length=300)
     approved: list[str] = Field(min_length=1, max_length=6)
     observations: list[Observation] = Field(default_factory=list, max_length=7)
@@ -59,6 +51,8 @@ class Decision(BaseModel):
             raise ValueError("invalid scope")
         if any(NEEDS[k] not in names for k in names if k in NEEDS):
             raise ValueError("missing dependency")
+        if "box" in names and "segment" in names:
+            raise ValueError("choose a single segmentation method")
         if re.search(r"sk-[a-zA-Z0-9_-]{12,}", self.question):
             raise ValueError("secret in instruction")
         seen = {}
@@ -81,30 +75,54 @@ def _call(name, index):
 
 
 def choose(body, candidates):
+    selected, = schedule(body.question, candidates, body.observations)
+    return selected
+
+
+def schedule(question, candidates, observations=(), *, batch=False, descriptions=None, arguments=None):
+    instruction = ("你是放射科调度器。按问题要求安排已确认的检查，按执行顺序调用全部所给函数，每项恰好一次。"
+                   if batch else "你是本机工具调度器。从所给函数中只调用一个。优先处理主要任务，根据工具结果选择下一步。")
     messages = [{"role": "system", "content": (
-        "你是本机工具调度器。从所给函数中只调用一个。优先处理主要任务，根据工具结果选择下一步。"
-        "禁止直接作答、诊断或猜测测量值。参数为空对象。")},
-        {"role": "user", "content": vision._clean(body.question)}]
-    for i, item in enumerate(body.observations):
+        instruction +
+        "禁止直接作答、诊断或猜测测量值。"+
+        ("有参数的函数必须使用限定值，其余参数为空对象。" if arguments else "参数为空对象。"))},
+        {"role": "user", "content": vision._clean(question)}]
+    for i, item in enumerate(observations):
         call = _call(item.name, i)
         messages.append({"role": "assistant", "content": "", "tool_calls": [call]})
         result = {"状态": TITLES[item.state], "数量": item.count, "触边": item.clipped}
         messages.append({"role": "tool", "tool_call_id": call["id"], "name": item.name,
                          "content": json.dumps(result, ensure_ascii=False)})
-    specs = [dict(type="function", function=dict(name=k, description=TOOLS[k],
-             parameters={"type": "object", "properties": {}, "additionalProperties": False}))
-             for k in candidates]
+    labels = descriptions if descriptions is not None else TOOLS
+    specs = []
+    expected = arguments or {}
+    for k in candidates:
+        fields = {name:{"type":"integer" if type(value) is int else "string","enum":[value]}
+                  for name,value in expected.get(k,{}).items()}
+        schema = {"type":"object","properties":fields,"additionalProperties":False}
+        if fields:
+            schema["required"] = list(fields)
+        specs.append(dict(type="function",function=dict(name=k,description=labels[k],parameters=schema)))
     packet = vision._exchange("/v1/chat/completions", dict(
         model=vision.MODEL, messages=messages, tools=specs, tool_choice="required",
         stream=False, temperature=0, max_tokens=160), timeout=24)
     choice, = packet["choices"]
-    call, = choice["message"]["tool_calls"]
-    fn = call["function"]
-    if (choice["finish_reason"] != "tool_calls" or call["type"] != "function"
-            or fn["name"] not in candidates or not isinstance(fn["arguments"], str)
-            or json.loads(fn["arguments"], object_pairs_hook=qa._unique_object) != {}):
-        raise ValueError("invalid tool response")
-    return fn["name"]
+    calls = choice["message"]["tool_calls"]
+    limit = len(candidates) if batch else 1
+    if choice["finish_reason"]!="tool_calls" or not isinstance(calls,list) or not 1<=len(calls)<=limit:
+        raise ValueError("invalid tool count")
+    selected = []
+    for call in calls:
+        fn = call["function"]
+        if (call["type"]!="function" or fn["name"] not in candidates or fn["name"] in selected
+                or not isinstance(fn["arguments"],str) or len(fn["arguments"])>512):
+            raise ValueError("invalid tool response")
+        args = json.loads(fn["arguments"],object_pairs_hook=qa._unique_object)
+        approved = expected.get(fn["name"],{})
+        if (args!=approved or any(type(args[k]) is not type(v) for k,v in approved.items())):
+            raise ValueError("invalid tool arguments")
+        selected.append(fn["name"])
+    return selected
 
 
 def decide(body):
@@ -119,8 +137,8 @@ def decide(body):
         return dict(action="finish")
     candidates = [k for k in pending if k not in NEEDS or seen.get(NEEDS[k]) == "ok"]
     # A draft may incorporate retrieval results only after the search has settled.
-    if len(pending) > 1 and "draft" in candidates:
-        candidates.remove("draft")
+    if len(pending) > 1:
+        candidates = [k for k in candidates if k not in ("draft", "box_draft")]
     if "vision" in candidates and ("segment" in pending or "measure" in pending):
         candidates.remove("vision")
     if not candidates:

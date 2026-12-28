@@ -1,4 +1,5 @@
 """Page-preserving text extraction for a single trusted local PDF."""
+from bisect import bisect_right
 from collections import deque
 from dataclasses import dataclass
 from hashlib import sha256
@@ -18,7 +19,7 @@ def check_window(limit: int, overlap: int):
         raise ValueError("重叠字符数必须是非负整数，且小于片段长度")
 
 
-def spans(text: str, limit: int = 400, *, overlap: int = 0):
+def spans(text: str, limit: int = 400, *, overlap: int = 0, paragraphs=()):
     """Yield page offsets. Overlap is a maximum, subordinate to decimal integrity."""
     check_window(limit, overlap)
     markers = _MARKERS.finditer(text)
@@ -37,7 +38,10 @@ def spans(text: str, limit: int = 400, *, overlap: int = 0):
                 elif marker.start() >= start + limit // 2:
                     preferred = marker.end()
                 marker = next(markers, None)
-            if preferred is not None:
+            boundary = bisect_right(paragraphs, end)
+            if boundary and paragraphs[boundary - 1] > start + limit // 2:
+                end = paragraphs[boundary - 1]
+            elif preferred is not None:
                 end = preferred
             elif marker is not None and start < marker.start() < end:
                 # Only a decimal can cross the edge. Never move back to start:
@@ -59,6 +63,35 @@ def spans(text: str, limit: int = 400, *, overlap: int = 0):
             start = decimals[0][1]
 
 
+_HEADING = re.compile(
+    r"(?m)^[ \t]*(?:第[零一二三四五六七八九十百\d]+[章节篇]|[一二三四五六七八九十]+、"
+    r"|(?:chapter|section)[ \t]+\d+\b|\d{1,2}(?:\.\d{1,2}){1,3}[ \t]+"
+    r"(?!(?:mm|cm|mg|ml|kg|mL|μm|mmol)\b)(?=[^\W\d_]))"
+    r"[^\n。！？；]{0,54}[ \t]*$", re.I)
+
+
+def structured_spans(page, text, limit, overlap):
+    """Keep native offsets. Only aligned PDF blocks may influence a break."""
+    starts = {0, len(text)}
+    starts.update(m.start() for m in _HEADING.finditer(text))
+    breaks = {m.end() for m in re.finditer(r"\n[ \t]*\n+", text)}
+    cursor = 0
+    for block in page.get_text("blocks", sort=False):
+        if block[6] != 0 or not block[4].strip():
+            continue
+        pos = text.find(block[4], cursor)
+        if pos >= 0:
+            cursor = pos + len(block[4])
+            if text[cursor - 1] == "\n":
+                breaks.add(cursor)
+    sections = sorted(starts)
+    boundaries = sorted(breaks)
+    for left, right in zip(sections, sections[1:]):
+        offsets = [p - left for p in boundaries[bisect_right(boundaries, left):bisect_right(boundaries, right)]]
+        for a, b in spans(text[left:right], limit, overlap=overlap, paragraphs=offsets):
+            yield left + a, left + b
+
+
 @dataclass(frozen=True)
 class Passage:
     evidence_id: str
@@ -73,7 +106,7 @@ def extract_passages(raw: bytes, version: str, chunk_size: int, overlap: int, *,
     """Extract page offsets and citations without creating a search index."""
     import pymupdf
 
-    if reading_order not in ("visual", "native"):
+    if reading_order not in ("visual", "native", "structured"):
         raise ValueError("未知的 PDF 阅读顺序")
     passages = {}
     empty_pages = []
@@ -86,7 +119,9 @@ def extract_passages(raw: bytes, version: str, chunk_size: int, overlap: int, *,
             text = page.get_text("text", sort=reading_order == "visual")
             if not text.strip():
                 empty_pages.append(number)
-            for start, end in spans(text, chunk_size, overlap=overlap):
+            windows = (structured_spans(page, text, chunk_size, overlap) if reading_order == "structured"
+                       else spans(text, chunk_size, overlap=overlap))
+            for start, end in windows:
                 part = text[start:end]
                 # Bind the reference to both the original bytes and the extracted text.
                 digest = sha256(part.encode()).hexdigest()[:16]

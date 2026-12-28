@@ -3,8 +3,10 @@ import { Archive, BookOpenText, Image, MessagesSquare, Save, Trash2 } from 'luci
 import { Answer, Modal, Notice } from './shared'
 import { deleteTask, listTasks, readVersion, saveVersion, selectVersion } from './taskStore'
 import './tasks.css'
+import {CaseReading} from './CaseMemory.jsx'
 
 const kinds = {
+  case: ['会诊病例', Archive],
   assistant: ['助手记录', MessagesSquare, '任务文字、工具执行状态、文字结果和引用编号，不含附件与轮廓。影像可另在超声原图保存'],
   chat: ['文献问答', MessagesSquare, '当前会话最近 20 轮或最近一次单次问答、引用编号和检索范围'],
   library: ['知识检索', BookOpenText, '检索词、检索范围和当前命中片段'],
@@ -93,6 +95,7 @@ function Reading({task, open, follow}) {
 }
 
 export function Tasks({close, open, resume, follow}) {
+  const [query,search]=useState('')
   const [tasks, setTasks] = useState(null)
   const [reading, setReading] = useState(null)
   const [error, setError] = useState('')
@@ -115,7 +118,7 @@ export function Tasks({close, open, resume, follow}) {
         const data = await readVersion(task.id, number)
         if (!data) setError('这个版本已删除。')
         else {
-          const version = {id:task.id, title:task.title, number, data}
+          const version = {id:task.id, title:task.title, number, data, kind:task.kind, history:task.history}
           if (task.kind === 'ultrasound') resume(version)
           else setReading(version)
           return
@@ -133,13 +136,16 @@ export function Tasks({close, open, resume, follow}) {
       <Notice text={error} />
       {reading ? <>
         <button className="link" onClick={() => setReading(null)}>← 返回全部任务</button>
-        <Reading task={reading} open={open} follow={follow} />
+        {reading.kind==='case'?<CaseReading version={reading} follow={follow}/>:<Reading task={reading} open={open} follow={follow} />}
       </> : <>
         <p className="small">仅显示主动保存在此浏览器的任务。删除不会清除已打开的内容、原始文件或服务端问答会话。</p>
         {!tasks && !error && <p>正在读取…</p>}
         {tasks?.length === 0 && <div className="empty"><Archive />暂无保存的任务
           <p>在智能助手、知识库或超声原图中点击「保存任务」。</p></div>}
-        {tasks?.map(task => {
+        {!!tasks?.length && <input type="search" aria-label="筛选任务" value={query} onChange={e=>search(e.target.value)}
+          placeholder="搜索名称、病例号或标签"/>}
+        {tasks?.filter(t=>[t.title,...t.history.flatMap(v=>v.terms||[])].join(' ').toLowerCase()
+          .includes(query.trim().toLowerCase())).map(task => {
           const [label, Icon] = kinds[task.kind]
           return <details key={task.id}>
             <summary><Icon /><span><b>{task.title}</b>

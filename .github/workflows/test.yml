@@ -28,6 +28,9 @@ jobs:
           python deploy/check.py --session ci-demo
           docker compose up --no-build --force-recreate -d --wait --wait-timeout 90
           python deploy/check.py --session ci-demo --resume
+          docker compose -f compose.yaml -f compose.agent.yaml -f compose.model.yaml config --quiet
+          docker compose -f compose.yaml -f compose.agent.yaml up --no-build -d --wait --wait-timeout 90
+          python deploy/check.py --agent --session ci-agent
       - if: failure()
         run: docker compose logs --tail 60
       - if: always()

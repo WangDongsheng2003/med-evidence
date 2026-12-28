@@ -97,8 +97,8 @@ def mount(app, directory):
     lock = Lock()
 
     @contextmanager
-    def slot():
-        if not lock.acquire(blocking=False):
+    def slot(timeout=0):
+        if not lock.acquire(timeout=timeout):
             raise HTTPException(429, "分割模型正忙，请稍后重试。")
         try:
             yield
@@ -110,7 +110,9 @@ def mount(app, directory):
     @app.get("/segment", summary="核对本机分割模型")
     def status():
         try:
-            with slot():
+            # The workbench may still be loading weights in its background
+            # capability probe. Wait here, never enqueue duplicate inference.
+            with slot(timeout=8):
                 service.load()
         except Unavailable as exc:
             return JSONResponse(dict(ready=False, message=str(exc)), headers=NO_STORE)
@@ -137,3 +139,13 @@ def mount(app, directory):
             raise HTTPException(503, str(exc)) from None
         media = "application/octet-stream" if probabilities else "image/png"
         return Response(result, media_type=media, headers=NO_STORE)
+
+    def ready():
+        try:
+            with slot():
+                service.load()
+            return True
+        except (Unavailable, HTTPException):
+            return False
+
+    return ready

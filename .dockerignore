@@ -2,6 +2,7 @@
 !Dockerfile
 !pyproject.toml
 !med_evidence/*.py
+!med_evidence/capabilities.json
 !web/package.json
 !web/package-lock.json
 !web/index.html

@@ -1,4 +1,4 @@
-"""Fixed-host DeepSeek transport. Only validated, verbatim lines reach the UI."""
+"""Fixed-host transport with distinct literature selection and general chat prompts."""
 import asyncio
 from hashlib import sha256
 import json
@@ -173,13 +173,13 @@ def _connection_message(error):
     return "工作台无法连接 api.deepseek.com，请检查本机网络是否允许直连。"
 
 
-async def stream(key, data, usage=None):
+async def stream(key, data, usage=None, *, messages=None):
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(45, connect=10), trust_env=False,
                                      follow_redirects=False) as client:
             async with client.stream(
                 "POST", URL, headers={"Authorization": "Bearer " + key},
-                json=dict(model=MODEL, messages=qa._chat_messages(PROMPT, data),
+                json=dict(model=MODEL, messages=messages or qa._chat_messages(PROMPT, data),
                           stream=True, thinking={"type": "disabled"}, max_tokens=1400, temperature=0),
             ) as response:
                 if response.status_code != 200:

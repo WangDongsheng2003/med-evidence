@@ -14,6 +14,9 @@
 .assistant-step details p {max-height:220px; overflow:auto}
 .assistant-step summary {cursor:pointer; color:var(--teal)}
 .assistant-step img {display:block; max-width:100%; max-height:260px; border-radius:8px; margin:8px 0}
+.assistant-step .box-result {position:relative; width:fit-content; max-width:100%; margin:8px 0}
+.assistant-step .box-result img {margin:0}
+.box-result svg {position:absolute; inset:0; width:100%; height:100%; pointer-events:none}
 .assistant-step button {white-space:normal; text-align:left; margin-top:8px}
 .assistant-controls {border-top:1px solid var(--line); padding:18px 22px}
 .assistant-file {background:#f2f7f8; padding:8px 12px; margin-bottom:12px; border-radius:10px}
@@ -38,9 +41,15 @@
 .resource-tabs a[aria-current] {background:white; color:var(--teal);font-weight:600}
 .agent-extra a {display:grid; gap:6px; padding:16px 0; color:var(--teal); font-weight:600; border-bottom:1px solid var(--line)}
 .agent-extra span,.agent-log {color:var(--muted); font-size:13px; font-weight:400}
-.agent-log {line-height:1.8; margin:8px 0}
+.agent-log {line-height:1.8; margin:8px 0; overflow-wrap:anywhere}
 .agent-log summary {cursor:pointer; width:fit-content}
+.image-routing {white-space:pre-line;line-height:1.65;color:var(--muted);font-size:14px;margin:8px auto;max-width:100%}
+.image-routing .link {display:block;margin:5px auto}
 .draft-review {margin-top:10px}
+.box-report {margin-top:8px}
+.box-report>div {display:grid; grid-template-columns:3em 1fr; padding:4px 0; border-bottom:1px solid #e2eeee}
+.box-report b {font-size:14px}
+.box-report span {color:inherit; font-size:14px; overflow-wrap:anywhere}
 .draft-review label {display:block; margin-top:8px}
 .draft-review input {width:auto; margin-right:8px}
 .assistant-answer {margin:12px 0; overflow-wrap:anywhere}

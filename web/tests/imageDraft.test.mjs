@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { draftInputs, localRecord, reportText, verifyPassage } from '../src/imageDraft.js'
+import { boxObservation, draftInputs, localRecord, reportText, verifyPassage } from '../src/imageDraft.js'
 import { describeRegion } from '../src/imageTools.js'
 
 const geometry = {
@@ -9,6 +9,19 @@ const geometry = {
   features:{height_width_ratio:0.5, gray:{mean:48.122}, bright:{count:0,points:[]}},
 }
 const run = {steps:['reuse','measure','features'], scale:null, selected:true, edits:2, mask:'导入掩膜'}
+
+test('框选草稿保留工具读数和异常条件，不从模态猜测专科或物理尺寸',()=>{
+  const facts=draftInputs(geometry,run)
+  const reading={facts,width:100,height:90,outside:true}
+  const text=boxObservation(reading,'image',{label:'超声'})
+  for (const part of ['模型候选','2 个连通区域','24 × 12 px','288 px²','灰度均值 48.1','超出选框','触及原图边缘'])
+    assert.ok(text.includes(part))
+  assert.doesNotMatch(text,/甲状腺|mm|良恶性/)
+  assert.throws(()=>boxObservation(null,'image'),/缺少/)
+  assert.throws(()=>boxObservation({facts:{measurement:{unit:'mm',area:17}}},'image'),/缺少/)
+  facts.measurement.long=null
+  assert.match(boxObservation(reading,'thyroid'),/未获得有效中心径线/)
+})
 
 test('草稿仅发送运行过的工具数据，不附带掩膜、图片、检索词或坐标', () => {
   const data = draftInputs(geometry,{...run,search:{question:'private'}})

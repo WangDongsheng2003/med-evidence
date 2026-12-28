@@ -1,5 +1,6 @@
 """Exercise the published loopback port with synthetic inputs only."""
 import argparse
+import json
 import os
 from pathlib import Path
 import uuid
@@ -7,9 +8,20 @@ import uuid
 import httpx
 
 
-def check(client, *, model=False, session=None, resume=False):
+def check(client, *, model=False, session=None, resume=False, agent=False):
     health = client.get("/health").raise_for_status().json()
     assert health["index_present"] and health["model_present"] == model, health
+    ready = client.get("/health/ready").raise_for_status().json()
+    assert ready["ready"] and ready["managed"]==agent and ready["generator"]==model, ready
+    if agent:
+        assert client.get("/documents").raise_for_status().json()["documents"]
+        assert "/assistant/mdt" in client.get("/openapi.json").raise_for_status().json()["paths"]
+        sample_case = dict(team=["clinical","qc"],question="核对日期",
+                           sources=[dict(role="clinical",tool="note",text="模拟记录，检查日期 2026-01-02。")])
+        response = client.post("/assistant/mdt",json=sample_case,headers={"X-Med-Evidence":"local"})
+        case = json.loads(response.raise_for_status().text.splitlines()[-1])["result"]
+        assert case["evidence"] and case["case"]["revision"]==1
+        print("OK: managed library and local case workflow")
     html = client.get("/").raise_for_status().text
     assert 'id="root"' in html and "/assets/" in html
     sample = client.get("/sample-mask.png").raise_for_status().content
@@ -63,6 +75,7 @@ def check(client, *, model=False, session=None, resume=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", action="store_true", help="expect a mounted local GGUF model")
+    parser.add_argument("--agent", action="store_true", help="expect the managed workbench")
     parser.add_argument("--session", help="session for the persistence check")
     parser.add_argument("--resume", action="store_true", help="check a prior turn without writing a new one")
     args = parser.parse_args()

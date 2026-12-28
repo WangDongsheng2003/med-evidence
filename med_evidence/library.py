@@ -63,7 +63,7 @@ def _insert(db, raw, digest, chunk_size, overlap, reading_order):
 def sync(path: Path, directory: Path, *, chunk_size=400, overlap=0, reading_order="visual") -> dict:
     started = perf_counter()
     check_window(chunk_size, overlap)
-    if reading_order not in ("visual", "native"):
+    if reading_order not in ("visual", "native", "structured"):
         raise ValueError("未知的 PDF 阅读顺序")
     root = directory.resolve(strict=True)
     if not root.is_dir():

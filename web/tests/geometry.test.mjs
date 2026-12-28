@@ -9,6 +9,17 @@ function mask(inside) {
     inside(i % width, Math.floor(i / width)) ? 255 : 0)
 }
 const measure = (pixels, anchor = null) => measureRegion(pixels,width,height,frame,anchor)
+
+test('MDT ranks the five largest components and preserves independent gray values',()=>{
+  const pixels=mask((x,y)=>x<66 && x%10<5 && y<4+Math.floor(x/10))
+  const gray=Uint8Array.from(pixels,(_,i)=>Math.floor((i%width)/10)*20)
+  const result=measureRegion(pixels,width,height,frame,null,gray,true)
+  assert.equal(result.components,7)
+  assert.deepEqual(result.regions.map(r=>r.area),[50,45,40,35,30])
+  assert.deepEqual(result.regions.map(r=>r.features.gray.mean),[120,100,80,60,40])
+  assert.equal(measureRegion(mask((x,y)=>x<3&&y<3),width,height,frame,null,null,true).issue,'tiny')
+  assert.equal(measure(pixels).area,50)
+})
 const rectangle = mask((x,y) => 10 <= x && x < 30 && 20 <= y && y < 30)
 
 test('rectangle spans complete pixel cells, with independent calibration for area', () => {
