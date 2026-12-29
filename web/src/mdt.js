@@ -26,7 +26,18 @@ export function reportOwner(text) {
   return hits.length===1?hits[0]:''
 }
 
-export async function stageMaterial(file,signal) {
+export async function assignDocument(entry,question,signal) {
+  if (!entry.text || entry.role) return entry
+  try {
+    const result=await request('/assistant/mdt/assign',{kind:'document',question,
+      excerpt:entry.text.slice(0,600)},'POST',signal)
+    if (specialties.includes(result.role)) return {...entry,role:result.role,suggestion:result.role,
+      detail:entry.detail+' · '+(result.via || '模型建议')}
+  } catch {signal?.throwIfAborted()}
+  return entry
+}
+
+export async function stageMaterial(file,signal,{infer=true}={}) {
   if (!/\.(png|jpe?g|txt|pdf)$/i.test(file.name)) throw new Error('请选择文字版 PDF、TXT、PNG 或 JPG。')
   const attachment=await loadAttachment(file)
   if (!attachment.image) {
@@ -34,19 +45,13 @@ export async function stageMaterial(file,signal) {
     form.set('file',file)
     const {text}=await readTool('/reports/import',form,signal)
     if (!text?.trim()) throw new Error('未能读取文字，请检查文件。')
-    let role=reportOwner(text)
-    let via=''
-    if (!role) {
-      try {
-        const result=await request('/assistant/mdt/assign',{kind:'document',question:'请按资料类型分配科室',
-          excerpt:text.slice(0,600)},'POST',signal)
-        if (specialties.includes(result.role)) role=result.role
-        via=result.via
-      } catch {signal.throwIfAborted()}
-    }
-    return {file,role,text,suggestion:role,detail:'文字 · '+text.length+' 字'+(via?' · '+via:'')}
+    const role=reportOwner(text)
+    const entry={file,role,text,suggestion:role,detail:'文字 · '+text.length+' 字'}
+    return infer ? assignDocument(entry,'请按资料类型分配科室',signal) : entry
   }
   try {
+    if (!infer) return {file,role:'',detail:'图片 · 待核对科室',deferredImage:true,
+      width:attachment.image.width,height:attachment.image.height}
     const info=await routeImage(attachment,signal).catch(()=>null)
     signal.throwIfAborted()
     const modality=info?.axes?.modality

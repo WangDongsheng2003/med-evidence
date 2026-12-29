@@ -9,16 +9,16 @@ import { collaborate, isJoint } from './collaboration'
 import { request, historyTurn } from './client'
 import { Consent } from './Knowledge'
 import { Options, initialOptions, newSession, remember, DraftReview } from './AssistantOptions'
-import { drawPreview } from './vision'
+import { Preview, Calibrate, Crop } from './ImageSelection'
 import { Modal, Notice, Answer } from './shared'
-import { imagePoint, distance, mmPerPixel } from './calipers'
-import { selection } from './maskEdit'
 import { SaveTask } from './Tasks'
 import { CaseForm, ConferenceProgress, ConferenceReport, SupplementForm } from './Conference'
 import {editableCase} from './caseMemory.js'
 import {duration} from './caseExecution.js'
-import {caseRoute,propose,progressStep} from './agentFlow.js'
+import {canReviewImages,caseRoute,propose,progressStep} from './agentFlow.js'
 import {ReviewPlan,FollowAnswer} from './CaseAssistant.jsx'
+import ReportSeries from './ReportSeries.jsx'
+import {wantsDifferences} from './reportSeries'
 import {CaseContinuation} from './CaseContinuation.jsx'
 import {activeCaseTicket,clearCaseTicket,stageMaterial} from './mdt.js'
 import {isBlock,stageBlocks} from './histology.js'
@@ -35,81 +35,6 @@ const examples = {
   report:['帮我核对报告缺了哪些字段','提取结节尺寸并查找相关指南'],
 }
 const names = {image:'通用图片',thyroid:'甲状腺超声',document:'文字资料',report:'甲状腺超声报告'}
-
-function Preview({attachment}) {
-  const canvas = useRef()
-  useEffect(() => {drawPreview(canvas.current,attachment.image,attachment.region)},[attachment])
-  return <canvas ref={canvas} aria-label="图片预览" />
-}
-
-function Calibrate({attachment,close,apply}) {
-  const {image}=attachment
-  const {width,height}=image
-  const [points,setPoints]=useState([])
-  const [mm,setLength]=useState('')
-  const [checked,check]=useState(false)
-  const ratio=points.length===2 && distance(points)>=10 && mmPerPixel(points,mm)
-  return <Modal title="按图中标尺校准" close={close}>
-    <p>依次点击同一标尺的两个刻度，间隔至少 10 像素。再次点击可重选。缺少可靠标尺请保留像素。</p>
-    <div className="assistant-crop">
-      <Preview attachment={{image,region:{x:0,y:0,w:width,h:height}}}/>
-      <svg viewBox={'0 0 '+width+' '+height} preserveAspectRatio="none" aria-label="选择标尺两端"
-        onClick={e=>{
-          const p=imagePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect(),width,height)
-          setPoints(points.length===1?[points[0],p]:[p])
-          check(false)
-        }}>
-        {points.length===2 && <line x1={points[0].x} y1={points[0].y} x2={points[1].x} y2={points[1].y}
-          stroke="#ffe478" strokeWidth="2" vectorEffect="non-scaling-stroke"/>}
-        {points.map((p,i)=><circle key={i} cx={p.x} cy={p.y} r={width/120} fill="#ffe478"/>)}
-      </svg>
-    </div>
-    <label>实际间距（mm）<input type="number" min="0" step="any" value={mm} onChange={e=>{setLength(e.target.value);check(false)}}/></label>
-    <p>{ratio ? distance(points).toFixed(1)+' 像素，每像素 '+Number(ratio.toPrecision(6))+' mm' : '请选择两个有效刻度并填写正数。'}</p>
-    <label><input type="checkbox" checked={checked} onChange={e=>check(e.target.checked)}/>已确认单位、横纵比例一致，标尺适用于目标区域</label>
-    <div className="assistant-actions">
-      <button className="quiet" onClick={()=>apply({})}>仅用像素</button>
-      <button className="primary" disabled={!ratio || !checked} onClick={()=>apply({scale:[ratio,ratio],
-        calibration:'手动标尺 · 参考长度 '+Number(mm)+' mm，行列间距均为 '+Number(ratio.toPrecision(6))+' mm，需复核。'})}>使用标定</button>
-    </div>
-  </Modal>
-}
-
-function Crop({attachment,close,apply}) {
-  const {image,roi} = attachment
-  const {width,height} = image
-  const start = useRef()
-  const [box,setBox] = useState(roi)
-  const point = e => imagePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect(),width,height)
-  function finish(e) {
-    if (e.pointerId !== start.current?.id) return
-    setBox(selection(start.current.p,point(e)))
-    start.current = null
-  }
-  return <Modal title="框选目标" close={close}>
-    <p className="small">在原图上拖动，框住目标并留出少量边缘。更改选区后需重新执行。</p>
-    <div className="assistant-crop">
-      <Preview attachment={{image,region:{x:0,y:0,w:width,h:height}}} />
-      <svg viewBox={'0 0 ' + width + ' ' + height} preserveAspectRatio="none" aria-label="拖动框选目标"
-        onPointerDown={e => {
-          if (!e.isPrimary || e.button !== 0) return
-          e.currentTarget.setPointerCapture(e.pointerId)
-          start.current = {id:e.pointerId,p:point(e)}
-        }}
-        onPointerMove={e => {
-          if (start.current?.id === e.pointerId) setBox(selection(start.current.p,point(e)))
-        }} onPointerUp={finish} onPointerCancel={() => {start.current=null; setBox(roi)}}>
-        {box && <rect x={box.x} y={box.y} width={box.w} height={box.h}
-          fill="#23b5ab22" stroke="#ffe478" strokeWidth="2" vectorEffect="non-scaling-stroke" />}
-      </svg>
-    </div>
-    <div className="assistant-actions">
-      <button className="quiet" onClick={() => apply(null)}>恢复全图</button>
-      <button className="primary" disabled={!box || box.w < 8 || box.h < 8}
-        onClick={() => apply(box)}>使用选区</button>
-    </div>
-  </Modal>
-}
 
 function Step({step, open, inspect, boxReading}) {
   const {id,state,value,error,via} = step
@@ -211,6 +136,7 @@ export default function Assistant({open, managed, routing, inspectImage, catalog
   const [continuation,setContinuation] = useState(null)
   const [proposal,setProposal]=useState(null)
   const [batch,setBatch]=useState(null)
+  const [series,setSeries]=useState(null)
   const [standalone,separate]=useState(false)
   const [caseData,setCaseData] = useState(null)
   const [caseProgress,setCaseProgress] = useState(null)
@@ -316,6 +242,7 @@ export default function Assistant({open, managed, routing, inspectImage, catalog
     setError('')
   }
   function reset(next, type) {
+    setSeries(null)
     setProposal(null)
     setContinuation(null)
     setBatch(null)
@@ -465,20 +392,30 @@ export default function Assistant({open, managed, routing, inspectImage, catalog
       }
       if ((files.length>1 || files.some(isBlock)) && routing && !forCase && files.every(f=>/\.(png|jpg|jpeg|pdf|txt|tiff?)$/i.test(f.name))) {
         const ordinary=files.filter(f=>!isBlock(f))
-        if (ordinary.length>6) throw new Error('一次最多添加 6 份同一病例的报告或图片。')
+        const reportsOnly=files.every(f=>/\.(pdf|txt)$/i.test(f.name))
+        const mixed=!reportsOnly && ordinary.length===files.length && ordinary.some(f=>/\.(pdf|txt)$/i.test(f.name))
+        if (reportsOnly && files.length>12) throw new Error('一次最多整理 12 份报告。')
+        if (!reportsOnly && ordinary.length>6) throw new Error('一次最多添加 6 份同一病例的报告或图片。')
         const blocks=await stageBlocks(files,controller.signal,setBusy)
         const bundle=[]
         for (const item of ordinary) {
           setBusy('识别资料 '+(bundle.length+1)+' / '+ordinary.length)
-          bundle.push(await stageMaterial(item,controller.signal))
+          bundle.push(await stageMaterial(item,controller.signal,{infer:!reportsOnly && !mixed}))
           controller.signal.throwIfAborted()
         }
         controller.signal.throwIfAborted()
         if (blocks) bundle.push(blocks)
         reset(null,'none')
+        key.current=''
+        if (bundle.length>6 && reportsOnly) {
+          setSeries({initial:bundle})
+          return
+        }
         setBatch(bundle)
         setCaseData({bundle:bundle.filter(e=>!e.blocks),blocks:blocks?.blocks})
-        change(!turns.length && question ? question : '综合分析这些资料，核对各科记录并生成报告')
+        const visits=reportsOnly && bundle.filter(e=>/甲状腺/.test(e.text) &&
+          /超声|彩超|回声/.test(e.text) && /检查(?:日期|时间)?\s*[:：]?\s*\d{4}/.test(e.text)).length>=2
+        change(!turns.length && question ? question : visits?'对比历次报告，生成复诊摘要':'综合分析这些资料，核对各科记录并生成报告')
         return
       }
       if (files.length>1) throw new Error('请分开添加检查序列与普通附件。')
@@ -611,6 +548,10 @@ export default function Assistant({open, managed, routing, inspectImage, catalog
   }
   async function executeCase(suggestion) {
     const prompt=suggestion || question
+    if (command==='series' && batch) {
+      setSeries({initial:batch,compareInitially:wantsDifferences(prompt)})
+      return
+    }
     if (!suggestion && (command==='manual' || command==='revise')) {
       setContinuation(null)
       setCaseForm(true)
@@ -619,10 +560,14 @@ export default function Assistant({open, managed, routing, inspectImage, catalog
     const controller=new AbortController()
     pending.current=controller
     const signal=controller.signal
-    setBusy(inCase?'核对本例记录':'规划会诊')
+    setBusy(inCase?'核对本例记录':command==='series'?'读取报告':'规划会诊')
     setError('')
     try {
-      if (inCase) {
+      if (command==='series') {
+        const entry=await stageMaterial(attachment.file,signal,{infer:false})
+        signal.throwIfAborted()
+        setSeries({initial:[entry],compareInitially:wantsDifferences(prompt)})
+      } else if (inCase) {
         const {memory,continuation:proposal,...response}=await request('/assistant/mdt/follow',
           {question:prompt,snapshot:current.snapshot,interactive:true,draft:nextPlan?.work},'POST',signal)
         signal.throwIfAborted()
@@ -779,6 +724,7 @@ export default function Assistant({open, managed, routing, inspectImage, catalog
     inspectImage({file:new Blob([file],{type:file.type}),width:image.width,height:image.height,
       segment:{result:segment.result,padded:true,threshold:50,roi:attachment.roi}})
   }
+  if (series) return <ReportSeries {...series} close={()=>setSeries(null)}/>
   return <div className="assistant">
     {proposal && <ReviewPlan proposal={proposal} attachment={attachment} modes={modes} kind={kind} recognition={recognition} available={availableTools} close={()=>setProposal(null)}
       scopeLabel={docs.find(d=>d.id===scope.source)?.title || scope.collection}
@@ -806,7 +752,7 @@ export default function Assistant({open, managed, routing, inspectImage, catalog
       <div className="agent-extra" onClick={()=>setMore(false)}>
         <a href="#ultrasound">超声原图<span>修正轮廓、手动标定、编辑观察草稿</span></a>
         <a href="#measure">影像测量<span>导入二值掩膜，核对像素间距与面积</span></a>
-        <a href="#reports">报告工具<span>导入两次报告，核对并配对记录</span></a>
+        <a href="#reports">报告工具<span>复诊资料整理、超声记录配对与对比</span></a>
       </div>
       <ToolStatus/>
     </Modal>}
@@ -853,7 +799,8 @@ export default function Assistant({open, managed, routing, inspectImage, catalog
                 <button className="link" disabled={!!busy} onClick={()=>{reset(attachment,'thyroid');change(text)}}>确认是甲状腺超声</button>}
               </>}
           </div>}
-          <div className="examples">{(batch?[]:[...(routing && attachment?.image?['帮我分析一下这张图片']:[]),...specialist,...suggestions,...(routing && attachment ?
+          <div className="examples">{(batch?(batch.every(e=>e.text)?['对比历次报告，生成复诊摘要']:
+            canReviewImages(batch)?['关联原图并复核医院报告']:[]):[...(routing && attachment?.image?['帮我分析一下这张图片']:[]),...specialist,...suggestions,...(routing && attachment ?
             [kind==='thyroid'?'测量目标区域，结合相关指南生成报告':'综合分析这份资料，核对证据并生成报告']:[])]).map(q =>
             <button className="secondary" key={q} disabled={!!busy} onClick={() => change(q)}>{q}</button>)}</div>
         </div>}
@@ -953,10 +900,11 @@ export default function Assistant({open, managed, routing, inspectImage, catalog
             {busy ? <button type="button" className="secondary" disabled={['读取附件','正在停止会诊'].includes(busy)}
               onClick={() => pending.current?.abort()}>{busy}{!['读取附件','正在停止会诊'].includes(busy) && ' · 停止'}</button> :
               <button className="primary" disabled={!connected || !!routeError || (!useCase && (!validScope || !steps.length || (recognition?.pending && steps.includes('route'))))}>
-                <SendHorizontal />{command==='prepare'?'查看计划':command==='manual'||command==='revise'?'配置会诊':inCase?'追问':cloud && steps.includes('answer') ? '预览' : '执行'}</button>}
+                <SendHorizontal />{command==='series'?'整理报告':command==='prepare'?'查看计划':command==='manual'||command==='revise'?'配置会诊':inCase?'追问':cloud && steps.includes('answer') ? '预览' : '执行'}</button>}
           </div>
         </form>
-        <div className="assistant-plan" role="status">{phase || routeError || (command==='prepare'?
+        <div className="assistant-plan" role="status">{phase || routeError || (command==='series'?
+          (canReviewImages(batch)?'先核对报告，生成摘要后逐张确认原图。':'本机整理文字报告，核对目标后生成摘要。'):command==='prepare'?
           (waiting?'正在识别，可先查看计划并手动指定科室。':'自动分派科室与工具，确认后在本机执行'):command==='manual'||command==='revise'?'本机会诊 · 核对参会科室和脱敏资料后开始':
           inCase?'本例仅在本机处理。查看记录可直接追问，继续分析先确认计划。':problem) || (routing && !attachment && steps.includes('answer') ?
           '自动识别日常对话与文献问题' + (cloud ? ' · 发送前预览' : '') : steps.length ?

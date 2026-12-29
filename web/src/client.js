@@ -29,6 +29,9 @@ export async function streamQA(body, key, signal, update) {
 
 // Apply deadlines to bounded local tool calls only. Never replay a chat, a case or an export.
 const toolTimeouts=new Map([
+  ['/reports/series',30000],
+  ['/reports/series/images',30000],
+  ['/reports/series/ask',60000],
   ['/reports/import',30000],['/reports/run',30000],['/search',60000],
   ['/assistant/next',30000],['/assistant/intent',25000],['/assistant/summary',25000],
   ['/assistant/mdt/assign',30000],['/assistant/box',180000],['/vision/ask',165000],

@@ -1,0 +1,31 @@
+.image-review {border-block:1px solid var(--line);padding:15px 0;margin:18px 0}
+.image-review h3 {margin:0;font-size:17px}
+.review-buttons {display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}
+.image-review small,.review-fields label {font-size:13px;color:#526d80}
+.review-pair,.review-linked {display:grid;grid-template-columns:minmax(0,1.24fr) minmax(0,1fr);gap:20px;margin-top:16px;align-items:start}
+.review-pair>div,.review-linked>div {min-width:0}
+.review-pair .series-actions b,.review-buttons button {white-space:normal;overflow-wrap:anywhere;min-width:0;max-width:100%;text-align:left}
+.review-pair .series-actions b {font-size:14px}
+.review-frame {position:relative;background:#101e29;border-radius:10px;overflow:hidden;width:fit-content;max-width:100%;margin:10px auto}
+.review-frame canvas {display:block;max-width:100%;max-height:59vh}
+.review-frame svg {position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
+.series dialog:has(.review-zoom) {width:min(1080px,94%)}
+.review-zoom {max-height:60vh;overflow:auto;overscroll-behavior:contain;background:#132433}
+.review-zoom .review-frame {max-width:none;margin:0 auto;border-radius:0}
+.review-zoom canvas {max-width:none;max-height:none}
+.review-check,.review-mask,.review-linked {padding:15px;background:#f4f8fa;border-radius:10px;font-size:14px}
+.review-check>select {width:100%;margin-top:10px}
+.review-quote {background:white;border-left:3px solid #86c9c4;padding:10px;margin:12px 0}
+.review-quote p {margin:2px 0}
+.review-fields {display:flex;flex-wrap:wrap;gap:8px}
+.series .review-fields label {min-width:0;flex:1 1 70px;margin:0}
+.series .review-fields label:first-child {flex-basis:138px}
+.series .review-fields input,.series .review-fields select {display:block;width:100%;min-width:0;height:40px;padding:6px;margin-top:3px}
+.series .assistant-crop {max-width:100%}
+.series .modalBody input[type=number] {height:40px;width:120px}
+.review-linked {grid-template-columns:minmax(120px,30%) 1fr;white-space:pre-wrap;margin:12px 0;gap:15px;overflow-wrap:anywhere}
+.review-linked img {display:block;max-width:100%;max-height:240px;margin:auto;border-radius:6px}
+@media(max-width:800px) {
+  .review-pair,.review-linked {grid-template-columns:minmax(0,1fr);gap:10px}
+  .review-check {padding:12px}
+}

@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import agent, assistant, library, measurement, qa, report_tools, sessions, segmentation, vision
+from . import agent, assistant, library, measurement, qa, report_series, report_tools, sessions, segmentation, vision
 from .index import search_index
 from .timed_chat import TimedChat
 from .ultrasound_plan import plan_tools
@@ -176,6 +176,16 @@ def create_app(db: Path, llm: Path, *, search=search_index, timeout=60, retries=
         return JSONResponse({"detail": "会话或索引已变化，请刷新后重试"}, status_code=409)
 
     mount_report_import(app,decoding)
+    from . import report_followup
+    report_followup.mount(app, db, search)
+
+    @app.post("/reports/series", summary="整理多期原文，核对同一目标并生成可追溯摘要")
+    def report_history(body: report_series.Review):
+        try:
+            data = report_followup.enrich(report_series.review(body), body)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
     @app.post("/ultrasound/plan", summary="仅根据任务文字规划本机影像工具")
     def plan_image(body: ImageInstruction):

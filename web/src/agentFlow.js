@@ -1,5 +1,5 @@
 import {request,readTool} from './client.js'
-import {destination,reportOwner,specialties} from './mdt.js'
+import {assignDocument,destination,reportOwner,specialties,stageMaterial} from './mdt.js'
 
 const forbidden=/sk-[a-z0-9_-]{12,}|确诊|良恶性|诊断一下|开药|治疗方案|判断.*恶性|自动分级/i
 const excluded=/(?:不必|不要|不用|无需|别|不)(?:再|重新|自动)?(?:做|进行|启动|生成|写|出|安排)?(?:多科|MDT|综合|影像)?(?:会诊|报告|分析)|只(?:需|要)?(?:查|检索|搜|看原文)/i
@@ -76,10 +76,22 @@ export function caseGoal(question) {
 }
 
 // Keep the original tools for single operations and explicit exclusions.
+export function canReviewImages(batch) {
+  return Array.isArray(batch) && batch.some(e=>e.text) && batch.some(e=>!e.text) &&
+    batch.every(e=>e.text || (!e.blocks && /\.(png|jpe?g)$/i.test(e.file?.name)))
+}
+
 export function caseRoute({question,kind,consult,active,batch,standalone,modality,roi}) {
   const q=question.replace(/\s/g,'')
   if (!q) return ''
   if (forbidden.test(q)) return 'deny'
+  if (!active && !standalone && !consult && canReviewImages(batch) &&
+      /原图|影像|图像|图片|超声图|图文/.test(q) && /关联|核对|复核|对照|匹配/.test(q) &&
+      !/不要|不用|无需|会诊|MDT|指南|综合分析|分割|仅检索/i.test(q)) return 'series'
+  const reports=Array.isArray(batch) && batch.length && batch.every(item=>item.text)
+  const history=/历次|多期|复诊|复查对比|随访对比|历史报告|病例摘要|检查变化|趋势图|报告摘要|导出.{0,8}PDF|对比.{0,8}(?:报告|结节|尺寸)|(?:报告|尺寸|结节).{0,6}(?:变化|对比|比较)/i.test(q)
+  if (!active && !standalone && (reports || (!batch && ['document','report'].includes(kind))) && history &&
+      !/指南|知识库|文献|会诊|MDT|仅检索|只查|查原文|影像分割/i.test(q)) return 'series'
   if (batch) return excluded.test(q)?'clarify':'prepare'
   if (active && !standalone && /^(?:请|帮我)?(?:补充资料重新会诊|重新会诊|再次会诊|更新会诊|再会诊|修改资料)/.test(q)) return 'revise'
   if (active && !standalone && !consult) return 'follow'
@@ -126,7 +138,16 @@ export function liveEntry(entry,kind,recognition) {
 }
 
 export async function propose({question,kind,attachment,cache,recognition,bundle,signal,phase=()=>{}}) {
-  if (bundle?.length) return bundle
+  if (bundle?.length) {
+    if (!bundle.some(e=>e.deferredImage || (e.text && !e.role))) return bundle
+    phase('本机模型判断未分配的科室')
+    const assigned=[]
+    for (const entry of bundle) {
+      signal?.throwIfAborted()
+      assigned.push(entry.deferredImage?await stageMaterial(entry.file,signal):await assignDocument(entry,question,signal))
+    }
+    return assigned
+  }
   const image=!!attachment.image
   const modality=recognition?.axes?.modality
   const entry={file:attachment.file,main:true,detail:image?modality?.label || '影像':'文字报告'}
@@ -147,14 +168,7 @@ export async function propose({question,kind,attachment,cache,recognition,bundle
   if (image && recognition?.pending) return [{...entry,role,pending:true}]
   if (!role && !image) {
     phase('本机模型判断科室')
-    try {
-      const result=await request('/assistant/mdt/assign',{kind:'document',question,
-        excerpt:entry.text.slice(0,600)},'POST',signal)
-      if (specialties.includes(result.role)) {
-        role=result.role
-        entry.detail+=' · '+(result.via || '模型建议')
-      }
-    } catch {signal.throwIfAborted()}
+    return [await assignDocument({...entry,role,suggestion:role},question,signal)]
   }
   return [{...entry,role,suggestion:role}]
 }

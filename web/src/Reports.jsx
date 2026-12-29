@@ -5,6 +5,7 @@ import { Notice, Busy } from './shared'
 import { eligible, reportCSV, sample, toolNames } from './report'
 import './reports.css'
 import {ScanImport} from './ScanImport.jsx'
+import ReportSeries from './ReportSeries.jsx'
 
 function Editor({ title, text, change, load, disabled, optional }) {
   const input = useRef(null)
@@ -72,6 +73,7 @@ function download(data, csv) {
 }
 
 export default function Reports({ localModel }) {
+  const [series,setSeries]=useState(false)
   const [input, setInput] = useState({current:'', previous:''})
   const [task, setTask] = useState('')
   const [data, setData] = useState(null)
@@ -116,10 +118,12 @@ export default function Reports({ localModel }) {
     setPairs({...pairs,[id]:prior})
     setData({...data,comparisons:[],trace:data.trace.filter(step => step.tool !== 'compare_reports')})
   }
+  if (series) return <ReportSeries close={()=>setSeries(false)}/>
   return <div className="reports">
     <div className="intro">
-      <div><h1>超声报告工具</h1><p>整理中文甲状腺超声所见，核对记录并对比两次检查的最大径。</p></div>
+      <div><h1>超声报告工具</h1><p>核对两次超声，或进入复诊资料整理批量导入多期报告。</p></div>
       <div className="actions">
+        <button className="primary" disabled={!!busy} onClick={()=>setSeries(true)}>复诊资料整理</button>
         <button className="secondary" disabled={!!busy} onClick={() => {
           if ((!input.current && !input.previous) || window.confirm('替换为两份合成示例？')) edit(sample)
         }}><Files />载入示例</button>

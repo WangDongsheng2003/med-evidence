@@ -25,7 +25,7 @@ export async function loadAttachment(file) {
   return {kind:'image', file, image, region:{x:0,y:0,w:width,h:height}}
 }
 
-async function unpackBoxMask(box, image) {
+export async function unpackBoxMask(box, image) {
   const bytes = Uint8Array.from(atob(box.mask.split(',')[1]), ch => ch.charCodeAt(0))
   const bitmap = await createImageBitmap(new Blob([bytes],{type:'image/png'}))
   const canvas = document.createElement('canvas')
@@ -46,7 +46,7 @@ async function unpackBoxMask(box, image) {
   }
 }
 
-function geometryFor({image,region,scale}, pixels, signal, multi=false) {
+export function geometryFor({image,region,scale}, pixels, signal, multi=false) {
   signal.throwIfAborted()
   const {width,height} = image
   const canvas = document.createElement('canvas')

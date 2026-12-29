@@ -123,7 +123,8 @@ def extract_nodules(text):
                 values = []
             features = {}
             for key, pattern in _FEATURES.items():
-                hits = {m.group() for m in re.finditer(pattern, line)
+                feature_line = re.sub(r"[上中下]极", "  ", line) if key == "echo" else line
+                hits = {m.group() for m in re.finditer(pattern, feature_line)
                         if not _NEGATIVE.search(line[max(0, m.start()-22):m.start()])}
                 features[key] = "、".join(sorted(hits))
             grades = list(dict.fromkeys(m.group() for m in _GRADE.finditer(line)))

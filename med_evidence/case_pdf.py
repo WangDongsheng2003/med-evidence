@@ -47,18 +47,24 @@ def approved_images(data, body):
     return images
 
 
-def render(data, names, images):
+def register_font():
     import pymupdf
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    if FONT not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(TTFont(FONT,BytesIO(pymupdf.Font("china-s").buffer)))
+
+
+def render(data, names, images):
     from PIL import Image
     from reportlab.lib.colors import HexColor
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.utils import ImageReader
     from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.pdfgen.canvas import Canvas
 
-    if FONT not in pdfmetrics.getRegisteredFontNames():
-        pdfmetrics.registerFont(TTFont(FONT,BytesIO(pymupdf.Font("china-s").buffer)))
+    register_font()
     book, plan = data["case"], data["plan"]
     stream=BytesIO()
     pdf=Canvas(stream,pagesize=A4,pageCompression=1)

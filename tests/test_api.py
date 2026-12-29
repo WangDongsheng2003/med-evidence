@@ -81,7 +81,9 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get("/docs")).status_code, 200)
         paths = (await self.client.get("/openapi.json")).json()["paths"]
         self.assertEqual(set(paths), {"/health", "/health/ready", "/search", "/evidence/{evidence_id}", "/ask",
-                                      "/reports/import", "/reports/scan", "/reports/run", "/segment", "/ultrasound/plan",
+                                      "/reports/import", "/reports/scan", "/reports/run", "/reports/series",
+                                      "/reports/series/ask", "/reports/series/pdf", "/reports/series/images",
+                                      "/segment", "/ultrasound/plan",
                                       "/agent", "/sessions/{session}/history", "/measure", "/ultrasound/draft",
                                       "/vision", "/vision/ask", "/assistant/next", "/assistant/tools",
                                       "/assistant/studies","/assistant/studies/render","/assistant/studies/close","/assistant/slide-fields",
